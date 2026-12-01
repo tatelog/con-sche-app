@@ -1,0 +1,10 @@
+name = "con-sche-weekly-metrics"
+main = "index.ts"
+compatibility_date = "2026-06-01"
+workers_dev = true
+[observability]
+enabled = false
+[[d1_databases]]
+binding = "DB"
+database_name = "con-sche-api"
+database_id = "af578008-3f83-43cf-a5d7-9d0dfa190dfe"

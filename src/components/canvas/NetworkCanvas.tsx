@@ -1,3 +1,4 @@
+import { firstLineMetric, startEditorMetrics } from '@/lib/weeklyMetrics'
 /**
  * ADM形式のネットワーク工程表キャンバス
  * 日本の建設現場向け：
@@ -58,6 +59,7 @@ const GRID_COLOR = '#E5E7EB' // gray-200
 const NON_WORKDAY_BG = '#F3F4F6' // gray-100 (土日祝のハッチング)
 
 export function NetworkCanvas({ width, height }: NetworkCanvasProps) {
+  useEffect(startEditorMetrics, [])
   const stageRef = useRef<Konva.Stage>(null)
 
   // ADMストア
@@ -980,6 +982,7 @@ export function NetworkCanvas({ width, height }: NetworkCanvasProps) {
               if (nodeId === activityStartNodeId) break // 同一ノードなら何もしない
               const activityId = addActivity(activityStartNodeId, nodeId)
               if (activityId) {
+                firstLineMetric()
                 // バナーモードでは displayType を 'banner' に設定
                 if (editMode === 'banner') {
                   updateActivity(activityId, {
@@ -1141,6 +1144,7 @@ export function NetworkCanvas({ width, height }: NetworkCanvasProps) {
               })
             }
             if (activityId) {
+              firstLineMetric()
               selectActivity(activityId)
             }
             endBatch()

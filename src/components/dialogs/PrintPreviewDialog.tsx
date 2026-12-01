@@ -1,3 +1,4 @@
+import { countMetric } from '@/lib/weeklyMetrics'
 /**
  * 印刷プレビュー・PDF出力ダイアログ
  * 右パネル: 表題欄（作業所名・工期・作成日・改訂・情報欄チェック・押印欄トグル・フッターテキスト）
@@ -209,6 +210,12 @@ export function PrintPreviewDialog({
     }
   }, [dragging, previewScale, updateLayout])
 
+  const previewCounted = useRef(false)
+  useEffect(() => {
+    if (isOpen && !previewCounted.current) countMetric('preview')
+    previewCounted.current = isOpen
+  }, [isOpen])
+
   if (!isOpen) return null
 
   const { margin, layout } = settings
@@ -272,12 +279,17 @@ export function PrintPreviewDialog({
   }
 
   const handleExportPDF = async () => {
+    countMetric('pdf_attempt')
+    let generated = false
     setIsExporting(true)
     try {
       const blob = await exportToPDF({ settings, svgPages, projectSettings, images })
+      generated = true
       const filename = `${projectSettings.workplaceName || '工程表'}_第${settings.titleBlock.revisionNumber || 1}版.pdf`
       downloadPDF(blob, filename)
+      countMetric('pdf_success')
     } catch (err) {
+      countMetric(generated ? 'pdf_download_error' : 'pdf_generation_error')
       alert(`PDF出力エラー: ${err instanceof Error ? err.message : '不明なエラー'}`)
     } finally {
       setIsExporting(false)
