@@ -189,7 +189,8 @@ async function issueCustomerKey(
   company: string,
   email: string,
   now: string,
-  ip: string
+  ip: string,
+  corporateNumber: string | null
 ): Promise<{ apiKey: string; customerId: string } | 'duplicate' | null> {
   const customerId = crypto.randomUUID();
   const keyId = crypto.randomUUID();
@@ -199,8 +200,8 @@ async function issueCustomerKey(
   try {
     await env.DB.batch([
       env.DB.prepare(
-        'INSERT INTO customers (id, name, company, email, created_at, ip) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
-      ).bind(customerId, name, company, email, now, ip),
+        'INSERT INTO customers (id, name, company, email, created_at, ip, corporate_number) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
+      ).bind(customerId, name, company, email, now, ip, corporateNumber),
       env.DB.prepare(
         "INSERT INTO api_keys (id, customer_id, key_hash, plan, status, created_at) VALUES (?1, ?2, ?3, 'free', 'active', ?4)"
       ).bind(keyId, customerId, keyHash, now),
@@ -300,14 +301,14 @@ async function handleVerify(request: Request, env: Env, ctx: ExecutionContext): 
 
   const now = new Date().toISOString();
   const pending = await env.DB.prepare(
-    'SELECT name, company, email, ip FROM pending_registrations WHERE token = ?1 AND expires_at >= ?2'
-  ).bind(token, now).first<{ name: string; company: string; email: string; ip: string | null }>();
+    'SELECT name, company, email, ip, corporate_number FROM pending_registrations WHERE token = ?1 AND expires_at >= ?2'
+  ).bind(token, now).first<{ name: string; company: string; email: string; ip: string | null; corporate_number: string | null }>();
 
   if (!pending) {
     return json(env, 404, { error: '確認リンクが無効か、有効期限が切れています。お手数ですが、もう一度登録してください。' });
   }
 
-  const issued = await issueCustomerKey(env, pending.name, pending.company, pending.email, now, pending.ip ?? 'unknown');
+  const issued = await issueCustomerKey(env, pending.name, pending.company, pending.email, now, pending.ip ?? 'unknown', pending.corporate_number);
 
   // 同一メールのpendingは全て掃除（重複クリック・再登録分）
   await env.DB.prepare('DELETE FROM pending_registrations WHERE email = ?1').bind(pending.email).run();
@@ -795,6 +796,12 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders(env) });
     }
 
+    if (url.pathname === '/api/companies' && request.method === 'GET') {
+      const target = new URL('https://tatelog.biz/api/companies');
+      target.searchParams.set('q', url.searchParams.get('q') ?? '');
+      const result = await fetch(target);
+      return new Response(result.body, {status: result.status, headers: {...corsHeaders(env), 'Content-Type': 'application/json'}});
+    }
     // 連携API v1（要認証・従量カウント）
     if (url.pathname.startsWith('/api/v1/')) {
       return handleV1(request, env, url);
@@ -866,7 +873,7 @@ export default {
       return json(env, 404, { error: 'Not found' });
     }
 
-    let body: { name?: string; company?: string; email?: string };
+    let body: { name?: string; company?: string; corporateNumber?: string; email?: string };
     try {
       body = await request.json();
     } catch {
@@ -874,6 +881,8 @@ export default {
     }
 
     const name = (body.name ?? '').trim();
+    const corporateNumber = body.corporateNumber ?? null;
+    if (corporateNumber !== null && (typeof corporateNumber !== 'string' || !/^\d{13}$/.test(corporateNumber))) return json(env, 400, {error: '法人番号が正しくありません。'});
     const company = (body.company ?? '').trim();
     const email = (body.email ?? '').trim().toLowerCase();
 
@@ -951,8 +960,8 @@ export default {
       const token = generateToken();
       const expiresAt = new Date(Date.now() + PENDING_TTL_HOURS * 60 * 60 * 1000).toISOString();
       await env.DB.prepare(
-        'INSERT INTO pending_registrations (token, name, company, email, created_at, expires_at, ip) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
-      ).bind(token, name, company, email, now, expiresAt, ip).run();
+        'INSERT INTO pending_registrations (token, name, company, email, created_at, expires_at, ip, corporate_number) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
+      ).bind(token, name, company, email, now, expiresAt, ip, corporateNumber).run();
 
       const sent = await sendVerificationEmail(env, email, name, token);
       if (!sent) {
@@ -962,7 +971,7 @@ export default {
       return json(env, 201, { pendingVerification: true });
     }
 
-    const issued = await issueCustomerKey(env, name, company, email, now, ip);
+    const issued = await issueCustomerKey(env, name, company, email, now, ip, corporateNumber);
     if (issued === 'duplicate') {
       return json(env, 409, { alreadyRegistered: true });
     }
