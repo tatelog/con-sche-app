@@ -5,9 +5,11 @@
  * 登録済みかどうかは localStorage のフラグで判定する。
  */
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { isBlockedDomain } from '@/config/blockedDomains';
 import { lookupRegistration } from '@/lib/registrationLookup';
+
+import { attachCompanyLookup } from '@/lib/attachCompanyLookup';
 
 export const REGISTRATION_STORAGE_KEY = 'consche_registration';
 const STORAGE_KEY = REGISTRATION_STORAGE_KEY;
@@ -32,6 +34,7 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
   const skipGate = import.meta.env.VITE_SKIP_REGISTRATION === 'true';
   const [registered, setRegistered] = useState(() => skipGate || loadRegistration() !== null);
   const [name, setName] = useState('');
+  const companyField = useRef<HTMLInputElement | null>(null);
   const [company, setCompany] = useState('');
   const [email, setEmail] = useState('');
   const [contactConsent, setContactConsent] = useState(false);
@@ -87,7 +90,7 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
       const res = await fetch(`${API_BASE}/api/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmedName, company: trimmedCompany, email: trimmedEmail }),
+        body: JSON.stringify({ name: trimmedName, company: trimmedCompany, corporateNumber: companyField.current?.dataset.corporateNumber, email: trimmedEmail }),
       });
       const body = (await res.json().catch(() => ({}))) as {
         apiKey?: string;
@@ -313,6 +316,7 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
                   <label className="block text-sm font-bold text-slate-700 mb-1">会社名</label>
                   <input
                     type="text"
+                    ref={field => { companyField.current = field; attachCompanyLookup(field, API_BASE + '/api/companies'); }}
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
