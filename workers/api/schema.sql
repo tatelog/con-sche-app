@@ -198,3 +198,24 @@ CREATE TABLE IF NOT EXISTS lookup_attempts (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_lookup_attempts_ip ON lookup_attempts(ip, created_at);
+
+-- 判定履歴には送信者のメールアドレスやIPを保存しない。
+CREATE TABLE IF NOT EXISTS contact_review_history (
+  receipt_id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  domain TEXT NOT NULL,
+  company TEXT NOT NULL,
+  message TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('blocked', 'review')),
+  reason TEXT,
+  evidence TEXT NOT NULL,
+  scores TEXT,
+  rule_version TEXT NOT NULL,
+  human_verdict TEXT CHECK (human_verdict IN ('keep', 'reject'))
+);
+
+CREATE TABLE IF NOT EXISTS contact_submission_window (
+  fingerprint TEXT PRIMARY KEY,
+  receipt_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
