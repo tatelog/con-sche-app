@@ -31,6 +31,7 @@
  * - 個人情報の読み出し用エンドポイントは持たない（/api/v1/usage は自キーの集計値のみ）
  */
 
+import { localBlock, rejection, reviewRecord, type BlockedReview, type ContactReviewService } from './contactReview';
 import { handleV1 } from './v1';
 import { handleWebmcpEvent } from './webmcpEvent';
 import { handleClientError, handleAdminErrors } from './clientError';
@@ -68,9 +69,7 @@ export interface Env {
   /** 任意: 配信停止リンクの署名鍵（wrangler secret put UNSUB_SECRET）。
    *  未設定なら /api/unsubscribe と /api/admin/broadcast は404 */
   UNSUB_SECRET?: string;
-  /** 任意: domain-gate Worker URL。設定するとお問い合わせ時にスパムスコアリングを行う。
-   *  未設定 or 空文字ならチェックをスキップ（フォームは正常動作する） */
-  DOMAIN_GATE_URL?: string;
+  CONTACT_REVIEW: ContactReviewService;
 }
 
 const MAIL_FROM_DEFAULT = 'Con-Sche <noreply@tatelog.biz>';
@@ -680,6 +679,7 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
   let body: Record<string, unknown>;
   try {
     body = await request.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError();
   } catch {
     return json(env, 400, { error: 'リクエスト形式が不正です。' });
   }
@@ -690,17 +690,25 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
   };
   const company = str('companyName', 200);
   const name = str('name', 100);
-  const email = str('email', 254);
+  const email = str('email', 255);
+  const message = str('message', 4001);
   const inquiryTypes = Array.isArray(body.inquiryTypes)
-    ? (body.inquiryTypes as unknown[]).filter((t) => typeof t === 'string').slice(0, 10) as string[]
+    ? body.inquiryTypes.filter((t): t is string => typeof t === 'string' && !!t.trim()).slice(0, 10)
     : [];
-
-  if (!company || !name || !email || inquiryTypes.length === 0) {
+  if (!company || !name || !email || !message || inquiryTypes.length === 0) {
     return json(env, 400, { error: '必須項目を入力してください。' });
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return json(env, 400, { error: 'メールアドレスの形式が正しくありません。' });
+  if (message.length > 4000 || email.length > 254) {
+    return json(env, 400, { error: '本文は4000文字、メールアドレスは254文字以内で入力してください。' });
   }
+
+  const contact = { company, name, email, message };
+  const receipt = crypto.randomUUID();
+  const block = async (result: BlockedReview) => {
+    await reviewRecord(env.DB, receipt, contact, result).run();
+    const { status, error } = rejection(result.reason);
+    return json(env, status, { error });
+  };
 
   // ブロック済みドメインチェック（登録と同じルール）
   const contactDomain = email.split('@')[1]?.toLowerCase() ?? '';
@@ -708,7 +716,7 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
     "SELECT domain FROM blocked_domains WHERE ?1 = domain OR ?1 LIKE '%.' || domain LIMIT 1"
   ).bind(contactDomain).first<{ domain: string }>();
   if (blockedContact) {
-    return json(env, 400, { error: '恐れ入りますが、このドメインからのお問い合わせは受け付けておりません。' });
+    return block(localBlock('blocked_domain'));
   }
 
   // 登録不可の会社名（登録と同じ blocked_companies。部分一致・大小文字無視）
@@ -722,29 +730,7 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
     ctx.waitUntil(notifySlack(env,
       `:no_entry: *問い合わせブロック（会社名）*\nリスト: ${blockedContactCompany.note ?? blockedContactCompany.keyword}\nメール: ${email}\n会社: ${company} / 氏名: ${name}\nIP: ${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`
     ));
-    return json(env, 400, { error: '恐れ入りますが、このお問い合わせは受け付けておりません。' });
-  }
-
-  // domain-gate スパムスコアリング（失敗してもお問い合わせはスルー）
-  if (env.DOMAIN_GATE_URL) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3000);
-      const gateRes = await fetch(`${env.DOMAIN_GATE_URL}/check`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name: str('name', 100), message: str('message', 500) }),
-        signal: ctrl.signal,
-      }).finally(() => clearTimeout(timer));
-      if (gateRes.ok) {
-        const gate = await gateRes.json() as { allowed: boolean; reason?: string };
-        if (!gate.allowed) {
-          return json(env, 400, { error: gate.reason ?? '恐れ入りますが、このお問い合わせは受け付けられませんでした。' });
-        }
-      }
-    } catch {
-      // タイムアウト・ネットワークエラー等はスルーしてお問い合わせを受け付ける
-    }
+    return block(localBlock('blocked_company'));
   }
 
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
@@ -756,34 +742,40 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
     'SELECT COUNT(*) AS cnt FROM contacts WHERE ip = ?1 AND created_at > ?2'
   ).bind(ip, oneHourAgo).first<{ cnt: number }>();
   if ((recent?.cnt ?? 0) >= RATE_LIMIT_PER_HOUR) {
-    return json(env, 429, { error: '送信リクエストが多すぎます。時間をおいて再度お試しください。' });
+    return block(localBlock('rate_limit'));
   }
 
+  const result = await env.CONTACT_REVIEW?.review(contact).catch(() => null);
+  if (!result || !['blocked', 'review', 'allow'].includes(result.decision)) {
+    return json(env, 503, { error: '現在、問い合わせを受け付けられません。時間をおいて再度お試しください。' });
+  }
+  if (result.decision === 'blocked') return block(result);
+
+  const fingerprint = await sha256Hex(JSON.stringify([
+    email.toLowerCase(), message.normalize('NFKC').replace(/\s+/g, ' '),
+  ]));
   const topics = [...inquiryTypes, str('otherPurpose', 200)].filter(Boolean).join(', ');
   const contactMethod = [str('contactMethod', 20), str('preferredTime', 50)].filter(Boolean).join(' / ');
 
-  await env.DB.prepare(
-    `INSERT INTO contacts (id, company, name, email, phone, position, department, role, topics, contact_method, message, created_at, ip)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
-  ).bind(
-    crypto.randomUUID(),
-    company,
-    name,
-    email,
-    str('phone', 50),
-    str('jobTitle', 100),
-    str('department', 100),
-    str('role', 100),
-    topics,
-    contactMethod,
-    str('message', 4000),
-    now,
-    ip,
-  ).run();
+  // 同じ投稿が並行して届いても、受付枠を確保したリクエストだけを保存・通知する。
+  const writes = [
+    env.DB.prepare('DELETE FROM contact_submission_window WHERE expires_at <= unixepoch()'),
+    env.DB.prepare(`INSERT INTO contact_submission_window VALUES (?, ?, unixepoch() + 600)
+      ON CONFLICT(fingerprint) DO NOTHING RETURNING receipt_id`).bind(fingerprint, receipt),
+    env.DB.prepare(
+      `INSERT INTO contacts (id, company, name, email, phone, position, department, role, topics, contact_method, message, created_at, ip)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM contact_submission_window WHERE fingerprint = ? AND receipt_id = ?)`
+    ).bind(
+      receipt, company, name, email, str('phone', 50), str('jobTitle', 100), str('department', 100),
+      str('role', 100), topics, contactMethod, message, now, ip, fingerprint, receipt,
+    ),
+  ];
+  if (result.decision === 'review') writes.push(reviewRecord(env.DB, receipt, contact, result));
+  const [, claim] = await env.DB.batch(writes);
+  if (!claim.results.length) return block(localBlock('duplicate_submission'));
 
-  ctx.waitUntil(notifyContactByEmail(env, {
-    company, name, email, topics, message: str('message', 4000),
-  }));
+  ctx.waitUntil(notifyContactByEmail(env, { ...contact, topics }));
 
   return json(env, 201, {});
 }
