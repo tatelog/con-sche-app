@@ -138,3 +138,54 @@ npx wrangler dev   # http://localhost:8787
 閲覧者が開ける場所にPDFを保存し、お知らせ本文の独立した行に
 `[資料名（PDF）](https://example.com/manual.pdf)` と記載します。
 ベルのお知らせで資料名を押すと別タブで開きます。共有URLも使用できます。
+
+
+## Remote MCP (opt-in)
+
+The same Worker exposes `POST /mcp` when `REMOTE_MCP_ENABLED=true`. This is a
+stateless Streamable HTTP endpoint (JSON responses, no sessions, SSE GET, or
+OAuth registration). It is disabled by default. Use a client that supports
+custom HTTP headers, with `Authorization: Bearer <existing API code>`. Store
+the code in the client's secret store; never put it in a URL or chat. Standard
+MCP clients should send `Accept: application/json, text/event-stream`. An Origin
+header is allowed only if it matches this endpoint. No browser CORS integration
+is provided. For local work use a separately seeded local test D1, not a real code.
+
+| Tool | Input | Return | Points on success |
+| --- | --- | --- | --- |
+| create_schedule_from_activities | activities, optional name and projectStartDate, dependencyMode, optional explicit dependencies | schedule, sourceActivities, csaBase64, proposedDependencies, warnings | 2 |
+| calculate_cpm | schedule | result of v1 CPM, including float and dates if a calendar is provided | 2 |
+| validate_schedule | schedule | errors and warnings, including cycles, isolated nodes and inverted positions | 0 |
+| convert_schedule | direction=json_to_csa + schedule, or direction=csa_to_json + csaBase64 | csaBase64 or native editor package envelope | 2 |
+| get_usage | no arguments | month and used/limit/remaining points | 0 |
+
+Use ISO dates (YYYY-MM-DD). Creation accepts 1–500 rows with `name`, `startDate`
+and either inclusive `endDate` or positive integer `duration`. If both are
+provided, they must match. Use an optional stable row `id` for explicit
+`{from,to}` finish-to-start links; a missing id becomes `row-1`, etc.
+`category` defaults to `planned`. Durations use calendar days, including
+weekends. Dates become earliest-start anchors so disconnected bars retain their
+import dates. A split bar remains separate rows. Category is retained in the
+activity label. Zero-day markers and date-calendar inference are not supported
+by creation; supply them as a reviewed native graph when appropriate.
+
+In `infer_from_dates` mode, only same-category next-day FS candidates are
+returned. **Candidates are not inserted into the graph or CSA.** Rerun with
+`explicit` and only reviewed links to add dependencies. Overlap does not
+imply SS, and gaps do not imply a link. A CPM result from an unapproved graph
+is not a validated construction critical path. Date-anchor dummy activities
+are scheduling mechanics, not work items.
+
+The response contains the generated .csa as base64, not as a hosted download.
+Decode it client-side to open with the editor. The reverse conversion limits
+encoded input to 3 MiB and expanded JSON to 8 MiB. Requests are capped at 4 MiB.
+The Excel source file is not accepted. Structured schedule data is transmitted
+for processing, but this Worker does not store the schedule or log its body.
+The existing v1 quota and authentication metadata still apply. This is
+different from browser-only WebMCP, which does not send schedule data.
+
+Local regression: `npm test -- --run workers/api/src/remoteMcp.test.ts` at the
+repository root after installing both root and Worker dependencies. For a
+deployment candidate use Wrangler's `deploy --dry-run` from this folder.
+Neither command enables the public endpoint. Client compatibility requiring
+custom bearer headers, including Muse, must be verified before rollout.

@@ -33,6 +33,7 @@
 
 import { localBlock, rejection, reviewRecord, type BlockedReview, type ContactReviewService } from './contactReview';
 import { handleV1 } from './v1';
+import { handleRemoteMcp } from './remoteMcp';
 import { handleWebmcpEvent } from './webmcpEvent';
 import { handleClientError, handleAdminErrors } from './clientError';
 import { handleLookup } from './lookup';
@@ -51,6 +52,7 @@ import {
 export interface Env {
   DB: D1Database;
   ALLOWED_ORIGIN: string;
+  REMOTE_MCP_ENABLED?: string;
   /** 任意: 登録・拒否イベントを通知する Slack Incoming Webhook（wrangler secret put SLACK_WEBHOOK_URL）。未設定なら通知しない */
   SLACK_WEBHOOK_URL?: string;
   /** 任意: 確認メール送信用の Resend APIキー（wrangler secret put RESEND_API_KEY）。
@@ -783,6 +785,10 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === '/mcp' && env.REMOTE_MCP_ENABLED === 'true') {
+      return handleRemoteMcp(request, env);
+    }
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(env) });
