@@ -9,12 +9,16 @@ import { useUIStore } from '@/stores/uiStore'
 import { useCalendarStore } from '@/stores/calendarStore'
 import { useTextBoxStore } from '@/stores/textboxStore'
 import { useBugakariStore } from '@/stores/bugakariStore'
-import { getCalendarDaysForWorkdays as getCalendarDaysForWorkdaysUtil } from '@/utils/dateUtils'
+import { xToDate, getWorkdaysBetween, isNonWorkday, getCalendarDaysForWorkdays as getCalendarDaysForWorkdaysUtil } from '@/utils/dateUtils'
 import { getFilteredCategories, getDetailsForCategory, getLaborForDetail } from '@/data/bugakariMaster'
 import { BugakariSettingsDialog } from '@/components/dialogs/BugakariSettingsDialog'
 import type { WritingDirection, SnapAnchorX, SnapAnchorY } from '@/types/textbox'
 
 const DAY_WIDTH = 30
+
+function localDate(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
+}
 
 export function PropertiesPanel() {
   const selectedNode = useADMStore((state) =>
@@ -37,6 +41,7 @@ export function PropertiesPanel() {
   const [bugakariPickerOpen, setBugakariPickerOpen] = useState(false)
 
   // early return後に呼ばれるとhooks順序が崩れるため、全hooksをここで宣言
+  const setEditMode = useADMStore(state => state.setEditMode)
   const editMode = useADMStore((state) => state.editMode)
   const progressLines = useADMStore((state) => state.progressLines)
   const activeProgressLineId = useADMStore((state) => state.activeProgressLineId)
@@ -216,9 +221,12 @@ export function PropertiesPanel() {
     return (
       <div className="h-full bg-white border-l border-gray-200 p-4 overflow-y-auto">
         <h2 className="text-lg font-bold mb-4">プロパティ</h2>
-        <p className="text-gray-500 text-sm">
-          結合点または作業を選択してください
-        </p>
+        <section className="rounded-lg bg-blue-50 p-3 text-sm leading-6 text-slate-800">
+          <h3 className="font-bold">作業を描く・日付を変える</h3>
+          <p className="mt-2"><button type="button" className="font-semibold text-blue-800 underline" onClick={() => setEditMode('draw')}>描画</button>で始点、終点の順にクリックします。続けてクリックすると次の作業につながります。右クリックで終了します。</p>
+          <p className="mt-2"><button type="button" className="font-semibold text-blue-800 underline" onClick={() => setEditMode('select')}>選択</button>で矢印をクリックすると、ここで作業名と終了日を編集できます。</p>
+          <a className="mt-2 inline-block text-blue-800 underline" href="https://docs-con-sche.tatelog.biz/docs/network-schedule/edit-schedule" target="_blank" rel="noreferrer">日付変更の手順を見る</a>
+        </section>
 
         {/* 進捗線設定 */}
         {(editMode === 'progress' || progressLines.length > 0) && (
@@ -357,6 +365,8 @@ export function PropertiesPanel() {
   if (selectedActivity) {
     const fromNode = getNode(selectedActivity.fromNodeId)
     const toNode = getNode(selectedActivity.toNodeId)
+    const firstDay = fromNode && xToDate(fromNode.position.x, new Date(startDate), DAY_WIDTH)
+    const lastDay = toNode && xToDate(toNode.position.x - DAY_WIDTH, new Date(startDate), DAY_WIDTH)
     const lineWidth = selectedActivity.displaySettings.lineWidth
 
     return (
@@ -420,6 +430,42 @@ export function PropertiesPanel() {
           {/* 直接入力モード */}
           {selectedActivity.durationMode !== 'calculated' && (
             <div className="mb-3">
+              {fromNode && firstDay && lastDay && !selectedActivity.isDummy && (
+                <div className="mb-3 text-sm">
+                  <div>開始日　{localDate(firstDay)}</div>
+                  <label className="mt-2 block font-medium">
+                    終了日
+                    <input
+                      key={selectedActivity.id + localDate(firstDay) + localDate(lastDay)}
+                      type="date"
+                      className="mt-1 block w-full rounded border border-gray-300 bg-white p-2"
+                      min={localDate(firstDay)}
+                      max={localDate(xToDate(fromNode.position.x + 999 * DAY_WIDTH, new Date(startDate), DAY_WIDTH))}
+                      defaultValue={lastDay >= firstDay ? localDate(lastDay) : ''}
+                      onChange={event => {
+                        const field = event.currentTarget
+                        field.setCustomValidity('')
+                        if (!field.value || !field.validity.valid) return
+                        const end = new Date(field.value + 'T00:00:00')
+                        if (isNonWorkday(end, calendar)) {
+                          field.setCustomValidity('終了日には稼働日を選んでください。')
+                          field.reportValidity()
+                          return
+                        }
+                        const days = (Date.parse(field.value) - Date.parse(localDate(firstDay))) / 86400000 + 1
+                        const x = fromNode.position.x
+                        updateDurationAndMoveNode(getWorkdaysBetween(x, x + days * DAY_WIDTH, new Date(startDate), DAY_WIDTH, calendar))
+                      }}
+                      onBlur={event => {
+                        const field = event.currentTarget
+                        if (!field.value || !field.validity.valid) field.value = field.defaultValue
+                        field.setCustomValidity('')
+                      }}
+                    />
+                  </label>
+                  <p className="mt-1 text-xs leading-5 text-gray-600">終了日を選ぶと休日を除いて日数を計算します。終点を共有する作業や後続の工程も動くことがあります。</p>
+                </div>
+              )}
               <label className="block text-sm font-medium text-gray-700 mb-1">所要日数</label>
               <div className="flex items-center gap-2">
                 <input

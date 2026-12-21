@@ -477,6 +477,27 @@ export function PrintPreviewDialog({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <fieldset className="grid grid-cols-2 gap-2 text-xs">
+                <legend className="mb-2 text-sm font-semibold">図枠の寸法（mm）</legend>
+                {([
+                  ['headerHeight', 'ヘッダー高さ', 15, 80],
+                  ['footerHeight', 'フッター高さ', 15, 59],
+                  ['infoBlockWidth', '情報欄の幅', 30, 150],
+                  ['sealBlockWidth', '押印欄の幅', 30, 200],
+                ] as const).map(([key, label, min, max]) => (
+                  <label key={key}>{label}
+                    <input type="number" min={min} max={max} defaultValue={layout[key]}
+                      key={layout[key]} className="mt-1 w-full rounded border px-2 py-1.5 text-sm"
+                      onBlur={event => {
+                        const field = event.currentTarget
+                        if (field.value && field.validity.valid) updateLayout({ [key]: field.valueAsNumber })
+                        else field.value = String(layout[key])
+                      }}
+                      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+                    />
+                  </label>
+                ))}
+              </fieldset>
               {/* 作業所名（参照） */}
               <FieldGroup label="作業所名">
                 <input type="text" readOnly

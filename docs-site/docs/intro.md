@@ -6,6 +6,14 @@ sidebar_position: 1
 
 **Con-Sche（コンスケ）** は、建設業向けのネットワーク工程表（アロー・ダイヤグラム / ADM）作成アプリです。**無料で利用でき、工程表データはお使いの端末にのみ保存されます**（サーバーには送信されません）。
 
+## 最初に試すこと
+
+1. [矢印を2本つなぐ](./network-schedule/add-activities.mdx)と、作業の順番を表せます。
+2. [終了日を変える](./network-schedule/edit-schedule.md)と、休日を除いた所要日数が分かります。
+3. [赤い矢印をたどる](./network-schedule/critical-path.mdx)と、全体の工期を左右する作業が分かります。
+
+AIで工程を確認したい方は、[はじめてのAI連携](./api/easy-start.md)をご覧ください。
+
 ## 主な機能
 
 ### 工程表作成・編集
