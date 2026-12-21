@@ -189,3 +189,12 @@ repository root after installing both root and Worker dependencies. For a
 deployment candidate use Wrangler's `deploy --dry-run` from this folder.
 Neither command enables the public endpoint. Client compatibility requiring
 custom bearer headers, including Muse, must be verified before rollout.
+
+### Production usage reporting
+
+The production API Worker serves POST /mcp with REMOTE_MCP_ENABLED=true.
+Use a client supporting an Authorization bearer header. In usage_logs,
+count /api/v1/ as direct API requests and /mcp/tools/ as MCP tool calls.
+The /mcp/internal/ rows carry MCP points only for reporting purposes.
+Do not count them again as requests. Authentication failures for /mcp
+are separate from tool calls. Browser WebMCP events use webmcp_logs.

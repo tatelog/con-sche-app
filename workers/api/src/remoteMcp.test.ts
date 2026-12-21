@@ -63,6 +63,10 @@ describe('stateless Remote MCP', () => {
       const activities = (cpm.structuredContent as Record<string,unknown>)?.activities as {id:string,startDate:string,endDate:string}[];
       expect(activities.find(a=>a.id==='task-2')).toMatchObject({startDate:'2027-01-09',endDate:'2027-01-16'});
       expect((await call('get_usage')).structuredContent).toMatchObject({usedPoints:6,remainingPoints:84});
+      const logs = h.writes.filter(e => e.sql.includes('INTO usage_logs'));
+      expect(logs.filter(e => String(e.args[2]).startsWith('/mcp/tools/'))).toHaveLength(5);
+      expect(logs.every(e => String(e.args[2]).startsWith('/mcp/'))).toBe(true);
+      expect(logs.reduce((sum,e) => sum + Number(e.args[4]),0)).toBe(6);
       expect(h.writes.every(e=>!/Temporary|Foundation|Structure|2027-01-04/.test(JSON.stringify(e.args)))).toBe(true);
       const malformed = await call('create_schedule_from_activities',{activities:[{...sample[0],duration:2}]});
       expect(malformed.structuredContent).toMatchObject({error:{code:'INVALID_ACTIVITIES'}});

@@ -1,10 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
-import { authenticate, handleV1 } from './v1';
+import { authenticate, handleV1, recordUsage } from './v1';
 import type { Env } from './index';
 import { buildGraph, createSchema, graphSchema, validateGraph, type Graph } from './remoteSchedule';
 
+const toolNames = new Set(['create_schedule_from_activities', 'calculate_cpm', 'validate_schedule', 'convert_schedule', 'get_usage']);
 const maxBody = 4 * 1024 * 1024;
 const maxBase64 = 3 * 1024 * 1024;
 const headers = {'Cache-Control':'no-store'};
@@ -62,6 +63,7 @@ export async function handleRemoteMcp(request: Request, env: Env): Promise<Respo
     return Response.json({jsonrpc:'2.0',error:{code:-32700,message:'Parse error'},id:null},{status:400,headers});
   }
 
+  if (Array.isArray(parsed)) return reject(400, 'BATCH_NOT_SUPPORTED');
   const server = new McpServer({name:'con-sche-remote',version:'0.1.0'});
   const transport = new WebStandardStreamableHTTPServerTransport({enableJsonResponse:true});
   const call = (path: 'cpm'|'convert'|'usage', body?: Graph|Uint8Array<ArrayBuffer>) => {
@@ -141,6 +143,27 @@ export async function handleRemoteMcp(request: Request, env: Env): Promise<Respo
   await server.connect(transport);
   try {
     const response = await transport.handleRequest(request,{parsedBody:parsed});
+    if (parsed && typeof parsed === 'object' && 'method' in parsed &&
+        parsed.method === 'tools/call' && 'id' in parsed) {
+      const params = 'params' in parsed ? parsed.params : null;
+      const name = params && typeof params === 'object' && 'name' in params ? params.name : null;
+      const tool = typeof name === 'string' && toolNames.has(name) ? name : 'unknown';
+      let status = response.status;
+      if (response.ok) {
+        const rpc = await response.clone().json() as {
+          error?: unknown;
+          result?: {isError?: boolean; structuredContent?: {error?: {httpStatus?: number; code?: string}}};
+        };
+        if (rpc.error || !rpc.result) status = 400;
+        else if (rpc.result.isError) {
+          const error = rpc.result.structuredContent?.error;
+          status = error?.httpStatus ?? (error?.code === 'SERVICE_ERROR' ? 500 : 422);
+        }
+      }
+      // Internal API calls already account for points.
+      await recordUsage(env, auth.keyId, '/mcp/tools/' + tool, status, 0, null)
+        .catch(() => console.error('[mcp] usage log failed'));
+    }
     const safeHeaders = new Headers(response.headers);
     safeHeaders.set('Cache-Control','no-store');
     return new Response(response.body,{status:response.status,headers:safeHeaders});

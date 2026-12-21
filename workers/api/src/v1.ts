@@ -109,13 +109,13 @@ async function getUsedPoints(env: Env, keyId: string): Promise<number> {
 }
 
 /** 利用ログを記録し、課金ポイントがあれば当月集計に加算する */
-async function recordUsage(
+export async function recordUsage(
   env: Env,
   keyId: string,
   endpoint: string,
   status: number,
   units: number,
-  ip: string
+  ip: string | null
 ): Promise<void> {
   const now = new Date().toISOString()
   const statements = [
@@ -431,11 +431,12 @@ export async function handleV1(request: Request, env: Env, url: URL, authenticat
   if (auth instanceof Response) return auth
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
   const path = url.pathname
+  const logPath = authenticated ? '/mcp/internal' + path : path
 
   // 利用量照会（課金なし）
   if (path === '/api/v1/usage' && request.method === 'GET') {
     const used = await getUsedPoints(env, auth.keyId)
-    await recordUsage(env, auth.keyId, path, 200, 0, ip)
+    await recordUsage(env, auth.keyId, logPath, 200, 0, ip)
     return json(env, 200, {
       month: currentMonth(),
       usedPoints: used,
@@ -452,7 +453,7 @@ export async function handleV1(request: Request, env: Env, url: URL, authenticat
   // 無料枠チェック
   const used = await getUsedPoints(env, auth.keyId)
   if (used + route.weight > MONTHLY_LIMIT_POINTS) {
-    await recordUsage(env, auth.keyId, path, 429, 0, ip)
+    await recordUsage(env, auth.keyId, logPath, 429, 0, ip)
     return json(env, 429, {
       error: '今月の無料枠を超えました。上限の引き上げはお問い合わせください。',
       usedPoints: used,
@@ -470,7 +471,7 @@ export async function handleV1(request: Request, env: Env, url: URL, authenticat
 
   // 成功時のみ課金、全リクエストをログ
   const charged = response.status < 400 ? route.weight : 0
-  await recordUsage(env, auth.keyId, path, response.status, charged, ip)
+  await recordUsage(env, auth.keyId, logPath, response.status, charged, ip)
   response.headers.set('X-ConSche-Usage', `${used + charged}/${MONTHLY_LIMIT_POINTS}`)
   return response
 }
