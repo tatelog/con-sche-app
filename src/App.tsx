@@ -57,15 +57,16 @@ function App() {
 
   // 起動時復元（マウント時1回）
   useEffect(() => {
-    // ?sample=1 で英語のサンプル工程表を読み込む。
+    // ?sample=ja で日本語、?sample=1 で英語のサンプル工程表を読み込む。
     // 初見の相手（人でもエージェントでも）が空のキャンバスではなく、
     // 実物の工程表から始められるようにするための入口。
     // このURLを開いた意図はサンプルを見ることなので、保存済みの復元より優先する。
-    if (new URLSearchParams(window.location.search).get('sample') === '1') {
+    const sampleMode = new URLSearchParams(window.location.search).get('sample')
+    if (sampleMode === '1' || sampleMode === 'ja') {
       // 現在のエクスポート結果を土台にして、工程だけサンプルに差し替える。
       // version/exportedAt/calendar といった付帯情報を自前で組み立てずに済む。
       const base = useADMStore.getState().exportLiteData()
-      const sample = createSampleScheduleAdm()
+      const sample = createSampleScheduleAdm(sampleMode === 'ja' ? 'ja' : 'en')
       importLiteData({
         ...base,
         projectSettings: { ...base.projectSettings, ...sample.projectSettings },

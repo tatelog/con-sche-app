@@ -1,5 +1,5 @@
 /**
- * デモ用サンプル工程表（ADM / 英語）
+ * デモ用サンプル工程表（ADM / 日本語・英語）
  *
  * 18階建てRC造オフィスビルの、18か月目（仕上げ・設備中心）の工程。
  * 外装・内装・設備・外構の4系統が並走し、クリティカルパスと
@@ -141,7 +141,22 @@ function defaultStartDate(): string {
   return d.toISOString().split('T')[0]
 }
 
-export function createSampleScheduleAdm(): SampleScheduleData {
+const japaneseNames: Record<string, string> = {
+  slab: '18階床コンクリート打設', parapet: 'パラペット・笠木',
+  curtain: 'カーテンウォール取付（12～15階）', tile: '外壁タイル張り（8～11階）',
+  sealant: '外壁シーリング', sash: 'アルミサッシ取付（12～15階）',
+  stud: '軽量鉄骨間仕切り（6～9階）', ceilframe: '天井下地（6～9階）',
+  hvac: '空調ダクト工事（8～11階）', electrical: '電気配管・配線（6～9階）',
+  plumbing: '給排水配管（6～9階）', sprinkler: 'スプリンクラー配管（6～9階）',
+  drywall: '壁ボード張り（4～7階）', ceilboard: '天井ボード張り（4～7階）',
+  paint: '塗装（4～7階）', door: '鋼製建具取付（4～9階）',
+  oafloor: '二重床施工（4～7階）', carpet: 'タイルカーペット張り（2～5階）',
+  paving: '駐車場舗装', planting: '植栽',
+}
+const japaneseUnits: Record<string, string> = { units: '箇所', locations: '箇所', m2: '㎡', m3: '㎥' }
+
+export function createSampleScheduleAdm(language: 'ja' | 'en' = 'en'): SampleScheduleData {
+  const ja = language === 'ja'
   const nodes = NODE_SPECS.map((s) =>
     createEventNode({
       id: nodeId(s.n),
@@ -156,16 +171,16 @@ export function createSampleScheduleAdm(): SampleScheduleData {
   const activities = ACTIVITY_SPECS.map((s) =>
     createActivity({
       id: `sample-act-${s.key}`,
-      name: s.name,
+      name: ja ? japaneseNames[s.key] ?? s.name : s.name,
       fromNodeId: nodeId(s.from),
       toNodeId: nodeId(s.to),
       duration: s.duration,
       durationMode: 'manual',
       isDummy: s.dummy ?? false,
       ...(s.quantity !== undefined ? { quantity: s.quantity } : {}),
-      ...(s.unit ? { quantityUnit: s.unit } : {}),
+      ...(s.unit ? { quantityUnit: ja ? japaneseUnits[s.unit] ?? s.unit : s.unit } : {}),
       ...(s.crew !== undefined ? { laborCount: s.crew } : {}),
-      ...(s.note ? { note: s.note } : {}),
+      ...(s.note ? { note: ja && s.key === 'slab' ? '最上階の床スラブ' : s.note } : {}),
       ...(s.dummy
         ? { displaySettings: { showName: false, showDuration: false, showCrew: false,
             lineColor: '#9ca3af', lineStyle: 'dashed' as const, lineWidth: 1 } }
@@ -181,8 +196,8 @@ export function createSampleScheduleAdm(): SampleScheduleData {
     nodes,
     activities,
     projectSettings: {
-      name: 'Sample — 18F Office Building (Fit-out Phase)',
-      workplaceName: 'Downtown Office Tower',
+      name: ja ? '工程例　地上18階事務所ビル仕上げ工事' : 'Sample — 18F Office Building (Fit-out Phase)',
+      workplaceName: ja ? '駅前事務所ビル新築工事' : 'Downtown Office Tower',
       startDate: start,
       endDate: end.toISOString().split('T')[0],
       displayDays: 110,
