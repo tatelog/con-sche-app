@@ -42,6 +42,19 @@ export function ProjectSettingsDialog({ isOpen, onClose }: ProjectSettingsDialog
   // ドラッグ状態
   const [draggedColumnId, setDraggedColumnId] = useState<string | null>(null)
 
+  const addCustomColumn = (name: string) => {
+    const maxOrder = Math.max(...projectSettings.headerColumns.map((c) => c.order), -1)
+    const newCol = {
+      id: `col-custom-${crypto.randomUUID()}`,
+      type: 'custom' as const,
+      label: name,
+      width: 60,
+      order: maxOrder + 1,
+      visible: true,
+    }
+    updateProjectSettings({ headerColumns: [...projectSettings.headerColumns, newCol] })
+  }
+
   // ヘッダー列の表示切替
   const handleColumnVisibilityChange = (columnId: string, visible: boolean) => {
     const newColumns = projectSettings.headerColumns.map((col) =>
@@ -789,23 +802,21 @@ export function ProjectSettingsDialog({ isOpen, onClose }: ProjectSettingsDialog
             <button
               onClick={() => {
                 const name = prompt('カスタム列名を入力')
-                if (name && name.trim()) {
-                  const maxOrder = Math.max(...projectSettings.headerColumns.map((c) => c.order), -1)
-                  const newCol = {
-                    id: `col-custom-${Date.now()}`,
-                    type: 'custom' as const,
-                    label: name.trim(),
-                    width: 60,
-                    order: maxOrder + 1,
-                    visible: true,
-                  }
-                  updateProjectSettings({ headerColumns: [...projectSettings.headerColumns, newCol] })
-                }
+                if (name?.trim()) addCustomColumn(name.trim())
               }}
               className="mt-2 px-3 py-1.5 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200 transition-colors"
             >
               + カスタム列追加
             </button>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+              <span>土木向けの列を追加</span>
+              {['測点', '施工区間', '工種', '施工数量', '単位'].map(label => (
+                <button key={label} type="button"
+                  className="rounded border px-2 py-1 text-blue-800 disabled:text-gray-400"
+                  disabled={projectSettings.headerColumns.some(column => column.label === label)}
+                  onClick={() => addCustomColumn(label)}>＋{label}</button>
+              ))}
+            </div>
           </section>
         </div>
 
