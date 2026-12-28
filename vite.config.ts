@@ -61,6 +61,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // 規約とポリシーの直リンクでは、アプリの代わりに公開HTMLを返す。
+        navigateFallbackDenylist: [/^\/(?:legal\/)?(?:terms|privacy)(?:[/?]|$)/],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         runtimeCaching: [
           {
