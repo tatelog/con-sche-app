@@ -1,4 +1,5 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+import { renderTermsHtml, renderPrivacyHtml } from './src/legal/publicLegal.mjs'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
@@ -28,6 +29,16 @@ function emitVersionJson() {
   }
 }
 
+function emitPublicLegal(): Plugin {
+  return {
+    name: 'emit-public-legal',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'legal/terms.html', source: renderTermsHtml() })
+      this.emitFile({ type: 'asset', fileName: 'legal/privacy.html', source: renderPrivacyHtml() })
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     __APP_BUILD__: JSON.stringify(APP_BUILD),
@@ -35,6 +46,7 @@ export default defineConfig({
   plugins: [
     react(),
     emitVersionJson(),
+    emitPublicLegal(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
@@ -49,6 +61,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // 規約とポリシーの直リンクでは、アプリの代わりに公開HTMLを返す。
+        navigateFallbackDenylist: [/^\/(?:legal\/)?(?:terms|privacy)(?:[/?]|$)/],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         runtimeCaching: [
           {

@@ -9,7 +9,7 @@ import LPFooter from '@/components/lp/LPFooter';
  * 既存のリンクやブックマーク、検索結果から /privacy に来る人がいるため、
  * ルート自体は残し、このページから会社サイトへ案内する。
  */
-const COMPANY_PRIVACY_URL = 'https://tatelog.biz/privacy/';
+import { COMPANY_PRIVACY_URL, PRIVACY_LEAD, PRIVACY_BODY } from '@/legal/publicLegal.mjs';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -19,15 +19,12 @@ export default function PrivacyPolicyPage() {
       <main className="flex-1 max-w-4xl mx-auto px-6 py-12 w-full">
         <h1 className="text-3xl font-black text-slate-800 mb-2">プライバシーポリシー</h1>
         <p className="text-sm text-slate-400 mb-10">
-          Con-Sche のプライバシーポリシーは、運営会社である株式会社建ログのサイトに掲載しています。
+          {PRIVACY_LEAD}
         </p>
 
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8">
           <p className="text-sm text-slate-600 leading-relaxed mb-6">
-            個人情報をお預かりしているのは本サービスではなく株式会社建ログのため、
-            プライバシーポリシーは会社サイトに一本化しました。
-            Con-Sche でお預かりする情報の取得項目・利用目的についても、
-            下記のページに記載しています。
+            {PRIVACY_BODY}
           </p>
 
           <a
