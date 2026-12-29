@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 /**
  * ツールバー右端の共通ボタン群: ホーム画面追加(星) / お知らせ(ベル+未読赤ドット) / お問い合わせ(メール)
  *
@@ -9,7 +10,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Star, Bell, Mail, Share, SquarePlus, MonitorDown, Bookmark, HelpCircle, MoreHorizontal } from 'lucide-react';
+import { Library, Star, Bell, Mail, Share, SquarePlus, MonitorDown, Bookmark, HelpCircle, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   announcementLink,
@@ -370,6 +371,62 @@ function ContactButton({ iconSize }: { iconSize: number }) {
 
 /* ---------- まとめメニュー（狭い画面用） ---------- */
 
+function MemberLinks({ iconSize }: {iconSize: number}) {
+  const [open,setOpen]=useState(false);
+  const registration=useMemo(()=>{
+    try{return JSON.parse(localStorage.getItem(REGISTRATION_STORAGE_KEY)||'null') as {customerId?:string;source?:string}|null}
+    catch{return null}
+  },[]);
+  const source=registration?.source;
+  const [passes,setPasses]=useState<Record<string,string>>({});
+  useEffect(()=>{
+    setPasses({});
+    if(!open||!registration?.customerId)return;
+    let session:string|null;
+    try {session=sessionStorage.getItem('consche_transfer')}catch{return}
+    if(!session)return;
+    let ended=false;
+    for(const target of ['library','kouji']){
+      void fetch(API_BASE+'/api/member/pass',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session,target,customerId:registration.customerId})})
+        .then(async res=>res.ok?(await res.json()).code:null)
+        .then(code=>{if(!ended&&code)setPasses(prev=>({...prev,[target]:code}))})
+        .catch(()=>{ /* 通常のログインを表示 */ });
+    }
+    const timer=window.setTimeout(()=>{ended=true;setPasses({})},55000);
+    return ()=>{ended=true;window.clearTimeout(timer)};
+  },[open,registration]);
+  function serviceLink(service:'library'|'kouji',label:string){
+    const base='https://'+service+'.tatelog.biz/';
+    const css='block p-2 text-left w-full rounded hover:bg-gray-100';
+    if(passes[service])return <form action={base+'api/member/consche'} method="post" target="_blank" rel="noopener"
+        onSubmit={()=>window.setTimeout(()=>setOpen(false),0)}>
+      <input type="hidden" name="code" value={passes[service]}/>
+      <button className={css} type="submit">{label}</button>
+    </form>;
+    const from=source&&source!==service&&['library','kouji'].includes(source)?source:'consche';
+    return <a className={css} href={base+'#from='+from} target="_blank" rel="noopener noreferrer">{label}</a>;
+  }
+  const ref=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!open)return;
+    const close=(e:MouseEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false)};
+    document.addEventListener('mousedown',close);
+    return ()=>document.removeEventListener('mousedown',close);
+  },[open]);
+  return <div ref={ref} className="relative" onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+    <button className="p-2 rounded hover:bg-gray-100 text-gray-600" title="建ログのライブラリ" aria-label="建ログのライブラリ" aria-expanded={open} onClick={()=>setOpen(!open)}><Library size={iconSize}/></button>
+    {open && <nav className="absolute right-0 top-full mt-1 w-56 bg-white border border-gray-200 rounded-lg shadow-xl p-2 z-50 text-sm" aria-label="共通会員サービス">
+      {serviceLink('library','建設AIライブラリ')}
+      {serviceLink('kouji','工事公告ライブラリ')}
+      {(source==='kouji'||source==='library')&&<a target="_blank" rel="noopener noreferrer"
+        href={'/start?connect=chatgpt#from='+source}
+        className="block p-2 text-left text-blue-700 hover:bg-blue-50 rounded">ChatGPT接続コードの初回発行</a>}
+      <p className="px-2 pt-2 text-xs text-gray-500">ログインを求められたら、登録済みのメールで本人確認してください。</p>
+    </nav>}
+  </div>;
+}
+
 function MoreMenu({ openTutorial, iconSize }: { openTutorial?: () => void; iconSize: number }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -402,7 +459,7 @@ function MoreMenu({ openTutorial, iconSize }: { openTutorial?: () => void; iconS
               <HelpCircle size={iconSize} />
             </button>
           )}
-          <InstallStar iconSize={iconSize} />
+          <MemberLinks iconSize={iconSize} /><InstallStar iconSize={iconSize} />
           <AnnouncementsBell iconSize={iconSize} />
           <ContactButton iconSize={iconSize} />
         </div>
@@ -428,7 +485,7 @@ export function HeaderExtras({ compact = false, openTutorial }: { compact?: bool
             <HelpCircle size={iconSize} />
           </button>
         )}
-        <InstallStar iconSize={iconSize} />
+        <MemberLinks iconSize={iconSize} /><InstallStar iconSize={iconSize} />
         <AnnouncementsBell iconSize={iconSize} />
         <ContactButton iconSize={iconSize} />
       </div>
@@ -448,7 +505,7 @@ export function HeaderExtras({ compact = false, openTutorial }: { compact?: bool
             <HelpCircle size={iconSize} />
           </button>
         )}
-        <InstallStar iconSize={iconSize} />
+        <MemberLinks iconSize={iconSize} /><InstallStar iconSize={iconSize} />
         <AnnouncementsBell iconSize={iconSize} />
         <ContactButton iconSize={iconSize} />
       </div>

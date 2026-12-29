@@ -5,7 +5,7 @@
  * 登録済みかどうかは localStorage のフラグで判定する。
  */
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isBlockedDomain } from '@/config/blockedDomains';
 import { lookupRegistration } from '@/lib/registrationLookup';
 
@@ -18,6 +18,7 @@ const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 interface RegistrationState {
   registeredAt: string;
   customerId?: string;
+  source?: 'library'|'kouji';
 }
 
 function loadRegistration(): RegistrationState | null {
@@ -49,6 +50,37 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
 
+  const attempted = useRef(false);
+  const [transferring, setTransferring] = useState(() => !registered && /^#from=(library|kouji)$/.test(window.location.hash));
+  async function continueFrom(source:'library'|'kouji') {
+    setTransferring(true);
+    setError(null);
+    try {
+      const pass = await fetch('https://' + source + '.tatelog.biz/api/member/pass', {
+        method:'POST', headers:{'X-Member-Transfer':'1'}, credentials:'include',
+      });
+      if (!pass.ok) throw Error();
+      const {code} = await pass.json();
+      const result = await fetch(API_BASE + '/api/member/enter', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code}),
+      });
+      if (!result.ok) throw Error();
+      const {customerId} = await result.json();
+      if (!customerId) throw Error();
+      localStorage.setItem(STORAGE_KEY,JSON.stringify({customerId,source,registeredAt:new Date().toISOString()}));
+      setRegistered(true);
+    } catch {
+      setError('登録済みのライブラリにログインし、そこから「Con-Sche」を開いてください。再登録は不要です。');
+    } finally { setTransferring(false); }
+  }
+  useEffect(() => {
+    if (attempted.current) return;
+    const from=new URLSearchParams(location.hash.slice(1)).get('from');
+    if(from!=='library'&&from!=='kouji')return;
+    attempted.current=true;
+    history.replaceState(null,'',location.pathname+location.search);
+    if(!registered)void continueFrom(from);
+  }, []);
   const complete = () => {
     // 氏名・会社名・メールも保存しておく（アプリ内お問い合わせフォームの自動入力に使う。端末外には出ない）
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -179,6 +211,7 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
   };
 
   if (registered) return <>{children}</>;
+  if (transferring) return <main role="status" className="p-8">登録済みのアカウントを確認しています。</main>;
 
   return (
     <div className="h-screen">
@@ -204,8 +237,8 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
                 エディタを使うだけならこのコードは不要です。
               </p>
               <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 mb-4 text-xs text-amber-800 leading-relaxed">
-                <span className="font-bold">このコードは再発行できません。</span>
-                この画面を閉じると二度と表示されず、同じメールアドレスで登録し直しても再発行されません。
+                <span className="font-bold">このコードを確認できるのは、この画面だけです。</span>
+                紛失したときは<a href="https://con-sche-docs.pages.dev/reissue/" target="_blank" rel="noopener noreferrer" className="underline">再発行</a>できます。以前のコードとそのコードを使った連携は無効になります。
                 <span className="font-bold">AI連携・システム連携を使う予定がある方は、必ずこの場でコードを控えて安全な場所に保存してください。</span>
               </div>
               <div className="bg-slate-100 rounded-lg p-3 font-mono text-xs break-all mb-3 select-all">
@@ -277,7 +310,7 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
             <>
               <h2 className="text-xl font-black text-slate-800 mb-2">はじめる前に</h2>
               <p className="text-sm text-slate-600 mb-4 leading-relaxed">
-                Con-Scheは無料でご利用いただけます。どなたが利用されているかを把握するため、初回のみ登録をお願いしています。
+                建設AIライブラリ、工事公告ライブラリと共通の無料登録です。
                 工程表データはお使いの端末にのみ保存され、サーバーには送信されません。
               </p>
               {/* 別の端末で開いた登録済みの方の逃げ道。フォームより先に目に入る位置に置く
@@ -299,6 +332,13 @@ export function RegistrationGate({ children }: { children: ReactNode }) {
                 >
                   メールで確認
                 </button>
+              </div>
+              <div className="mb-5 text-sm">
+                <p className="mb-2 font-semibold">ログイン中のサービスから続ける</p>
+                <div className="flex flex-wrap gap-3 text-primary-700">
+                  <button type="button" className="underline" onClick={()=>void continueFrom('library')}>建設AIライブラリ</button>
+                  <button type="button" className="underline" onClick={()=>void continueFrom('kouji')}>工事公告ライブラリ</button>
+                </div>
               </div>
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div>

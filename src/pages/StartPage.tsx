@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { RegistrationGate } from '@/components/RegistrationGate';
+import { ChatGptConnection, connectionSource } from '@/components/ChatGptConnection';
 
 function RegisteredStart() {
   useEffect(() => {
@@ -10,5 +11,7 @@ function RegisteredStart() {
 
 /** 登録が終わるまでアプリ本体をマウントしない開始ページ。 */
 export default function StartPage() {
+  const source=connectionSource(window.location);
+  if(source)return <ChatGptConnection source={source} />;
   return <RegistrationGate><RegisteredStart /></RegistrationGate>;
 }

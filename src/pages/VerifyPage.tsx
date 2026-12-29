@@ -44,12 +44,16 @@ export default function VerifyPage() {
         });
         const body = (await res.json().catch(() => ({}))) as {
           apiKey?: string;
+          memberSession?: string;
           customerId?: string;
           alreadyRegistered?: boolean;
           error?: string;
         };
         if (res.ok && body.apiKey) {
           markRegistered(body.customerId);
+          if(body.memberSession){
+            try{sessionStorage.setItem('consche_transfer',body.memberSession)}catch{ /* 本人確認メールでも利用可能 */ }
+          }
           window.gtag?.('event', 'sign_up_verified');
           setState({ status: 'success', apiKey: body.apiKey });
         } else if (res.status === 409 || body.alreadyRegistered) {

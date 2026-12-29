@@ -76,7 +76,9 @@ export async function handleLookup(
   }
 
   const customer = await env.DB.prepare(
-    'SELECT id, deleted_at FROM customers WHERE email = ?1 LIMIT 1'
+    env.SHARED_MEMBERS==='true'
+      ? "SELECT id, NULL as deleted_at FROM free_members WHERE email=?1 AND active=1 AND origin='consche' LIMIT 1"
+      : 'SELECT id, deleted_at FROM customers WHERE email = ?1 LIMIT 1'
   )
     .bind(email)
     .first<LookupCustomer>();

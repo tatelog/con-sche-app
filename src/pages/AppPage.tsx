@@ -10,7 +10,10 @@ import { Navigate } from 'react-router-dom';
 export default function AppPage() {
   let registered = false;
   try { registered = !!JSON.parse(localStorage.getItem('consche_registration') || 'null')?.registeredAt; } catch { /* 登録画面へ進む */ }
-  if (!registered && import.meta.env.VITE_SKIP_REGISTRATION !== 'true') return <Navigate to="/start" replace />;
+  if (!registered && import.meta.env.VITE_SKIP_REGISTRATION !== 'true') {
+    const from = /^#from=(library|kouji)$/.test(window.location.hash) ? window.location.hash : '';
+    return <Navigate to={'/start' + from} replace />;
+  }
   return (
     <RegistrationGate>
       <App />
