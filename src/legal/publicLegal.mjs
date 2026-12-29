@@ -73,7 +73,7 @@ export const TERMS_SECTIONS = [
 ];
 
 export const COMPANY_PRIVACY_URL = 'https://tatelog.biz/privacy/';
-export const PRIVACY_LEAD = 'Con-Sche のプライバシーポリシーは、運営会社である株式会社建ログのサイトに掲載しています。';
+export const PRIVACY_LEAD = '株式会社建ログは、Con-Sche、建設AIライブラリ、工事公告ライブラリの登録情報を共通の会員台帳で管理し、本人確認と各サービスの提供に利用します。名刺画像は工事公告ライブラリだけで扱います。';
 export const PRIVACY_BODY = '個人情報をお預かりしているのは本サービスではなく株式会社建ログのため、プライバシーポリシーは会社サイトに一本化しました。Con-Sche でお預かりする情報の取得項目・利用目的についても、下記のページに記載しています。';
 
 function escapeHtml(value) {

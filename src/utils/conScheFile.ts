@@ -56,20 +56,45 @@ export type ImportResult =
   | { type: 'full'; data: ADMExportData }
   | { type: 'lite'; data: ADMExportDataLite }
 
-export async function importPackage(file: File): Promise<ImportResult> {
+export async function importPackage(file: File, maxInflatedBytes?: number): Promise<ImportResult> {
   const buffer = await file.arrayBuffer()
   const zip = await JSZip.loadAsync(buffer)
 
   // manifest 読み込み
+  let remaining = maxInflatedBytes;
+  let exceededLimit = false;
+  const readText = (file: JSZip.JSZipObject) => {
+    if (remaining === undefined) return file.async('text');
+    type StreamableEntry = JSZip.JSZipObject & {
+      internalStream(kind:'uint8array'): JSZip.JSZipStreamHelper<Uint8Array>;
+    };
+    const stream = (file as StreamableEntry).internalStream('uint8array');
+    const decoder = new TextDecoder();
+    return new Promise<string>((resolve,reject) => {
+      let text = '';
+      stream.on('data',chunk => {
+        remaining! -= chunk.byteLength;
+        if (remaining! < 0) {
+          exceededLimit = true;
+          stream.pause();
+          reject(new Error('Archive exceeds expanded size limit'));
+          return;
+        }
+        text += decoder.decode(chunk,{stream:true});
+      }).on('error',reject).on('end',()=>resolve(text+decoder.decode())).resume();
+    });
+  };
+
+
   const manifestFile = zip.file('manifest.json')
   if (!manifestFile) throw new Error('manifest.json が見つかりません')
-  const manifest: ConScheManifest = JSON.parse(await manifestFile.async('text'))
+  const manifest: ConScheManifest = JSON.parse(await readText(manifestFile))
 
   // 共通ファイル読み込み
   const readJson = async <T>(name: string): Promise<T> => {
     const f = zip.file(name)
     if (!f) throw new Error(`${name} が見つかりません`)
-    return JSON.parse(await f.async('text')) as T
+    return JSON.parse(await readText(f)) as T
   }
 
   // 古いファイルには無いので、見つからなければ既定値を返す
@@ -77,8 +102,9 @@ export async function importPackage(file: File): Promise<ImportResult> {
     const f = zip.file(name)
     if (!f) return fallback
     try {
-      return JSON.parse(await f.async('text')) as T
-    } catch {
+      return JSON.parse(await readText(f)) as T
+    } catch (error) {
+      if (exceededLimit) throw error
       return fallback
     }
   }

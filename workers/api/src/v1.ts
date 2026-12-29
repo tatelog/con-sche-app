@@ -52,6 +52,8 @@ async function recordAuthFailure(
   keyPrefix: string | null,
   request: Request
 ): Promise<void> {
+  // ChatGPT 連携の失敗記録は、処理の種類と結果だけで切り分ける。
+  const mcp = ['/oauth/authorize', '/mcp', '/v2/oauth/authorize', '/v2/mcp'].includes(endpoint)
   try {
     await env.DB.prepare(
       'INSERT INTO auth_failures (id, reason, endpoint, key_prefix, ip, user_agent, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
@@ -59,9 +61,9 @@ async function recordAuthFailure(
       crypto.randomUUID(),
       reason,
       endpoint,
-      keyPrefix,
-      request.headers.get('CF-Connecting-IP') ?? '',
-      (request.headers.get('User-Agent') ?? '').slice(0, 200),
+      mcp ? null : keyPrefix,
+      mcp ? null : request.headers.get('CF-Connecting-IP') ?? '',
+      mcp ? null : (request.headers.get('User-Agent') ?? '').slice(0, 200),
       new Date().toISOString()
     ).run()
   } catch {
@@ -69,7 +71,7 @@ async function recordAuthFailure(
   }
 }
 
-async function authenticate(request: Request, env: Env): Promise<AuthInfo | Response> {
+export async function authenticate(request: Request, env: Env): Promise<AuthInfo | Response> {
   const endpoint = new URL(request.url).pathname
   const header = request.headers.get('Authorization') ?? ''
   const match = header.match(/^Bearer\s+(cs_live_[0-9a-f]+)$/i)
@@ -109,13 +111,13 @@ async function getUsedPoints(env: Env, keyId: string): Promise<number> {
 }
 
 /** 利用ログを記録し、課金ポイントがあれば当月集計に加算する */
-async function recordUsage(
+export async function recordUsage(
   env: Env,
   keyId: string,
   endpoint: string,
   status: number,
   units: number,
-  ip: string
+  ip: string | null
 ): Promise<void> {
   const now = new Date().toISOString()
   const statements = [
@@ -250,7 +252,7 @@ async function handleCpm(request: Request, env: Env): Promise<Response> {
     return json(env, 422, { error: '作業の依存関係に循環があります。fromNodeId/toNodeIdを確認してください。' })
   }
 
-  const result = calculateADMCPM(nodes, activities)
+  const result = calculateADMCPM(nodes, activities, false)
 
   // カレンダーが指定されていれば稼働日番号を日付に変換
   let dates: string[] | null = null
@@ -343,7 +345,7 @@ async function convertJsonToCsa(body: ConvertJsonRequest, env: Env): Promise<Res
   }
 
   // 位置が未指定のノードはCPM結果から自動配置（X=日付位置、Y=行位置。エディタで調整可能）
-  const result = calculateADMCPM(nodes, activities)
+  const result = calculateADMCPM(nodes, activities, false)
   const dates = buildWorkdayDates(calendar, result.projectDuration + 2)
   const startMs = new Date(`${startDate}T00:00:00Z`).getTime()
   const rowY = (row: number) => 20 + row * settings.rowHeight + settings.rowHeight / 2
@@ -387,13 +389,13 @@ async function convertJsonToCsa(body: ConvertJsonRequest, env: Env): Promise<Res
 }
 
 /** .csa/.csl → 工程JSON */
-async function convertCsaToJson(request: Request, env: Env): Promise<Response> {
+async function convertCsaToJson(request: Request, env: Env, bounded: boolean): Promise<Response> {
   const buffer = await request.arrayBuffer()
   if (buffer.byteLength === 0) return json(env, 400, { error: 'ファイルが空です。' })
   if (buffer.byteLength > 10 * 1024 * 1024) return json(env, 400, { error: 'ファイルが大きすぎます（上限10MB）。' })
   try {
     const file = new File([buffer], 'upload.csa')
-    const result = await importPackage(file)
+    const result = await importPackage(file, bounded ? 8 * 1024 * 1024 : undefined)
     return json(env, 200, result)
   } catch (e) {
     return json(env, 422, {
@@ -402,7 +404,7 @@ async function convertCsaToJson(request: Request, env: Env): Promise<Response> {
   }
 }
 
-async function handleConvert(request: Request, env: Env): Promise<Response> {
+async function handleConvert(request: Request, env: Env, bounded = false): Promise<Response> {
   const contentType = request.headers.get('Content-Type') ?? ''
   if (contentType.includes('application/json')) {
     let body: ConvertJsonRequest
@@ -414,28 +416,29 @@ async function handleConvert(request: Request, env: Env): Promise<Response> {
     return convertJsonToCsa(body, env)
   }
   // application/zip / application/octet-stream → .csa解凍
-  return convertCsaToJson(request, env)
+  return convertCsaToJson(request, env, bounded)
 }
 
 // ======================================
 // ルーティング
 // ======================================
 
-const ROUTES: Record<string, { weight: number; handler: (req: Request, env: Env) => Promise<Response> }> = {
+const ROUTES: Record<string, { weight: number; handler: (req: Request, env: Env, bounded?: boolean) => Promise<Response> }> = {
   'POST /api/v1/cpm': { weight: WEIGHT_READ, handler: handleCpm },
   'POST /api/v1/convert': { weight: WEIGHT_READ, handler: handleConvert },
 }
 
-export async function handleV1(request: Request, env: Env, url: URL): Promise<Response> {
-  const auth = await authenticate(request, env)
+export async function handleV1(request: Request, env: Env, url: URL, authenticated?: AuthInfo): Promise<Response> {
+  const auth = authenticated ?? await authenticate(request, env)
   if (auth instanceof Response) return auth
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  const ip = authenticated ? null : request.headers.get('CF-Connecting-IP') ?? 'unknown'
   const path = url.pathname
+  const logPath = authenticated ? '/mcp/internal' + path : path
 
   // 利用量照会（課金なし）
   if (path === '/api/v1/usage' && request.method === 'GET') {
     const used = await getUsedPoints(env, auth.keyId)
-    await recordUsage(env, auth.keyId, path, 200, 0, ip)
+    await recordUsage(env, auth.keyId, logPath, 200, 0, ip)
     return json(env, 200, {
       month: currentMonth(),
       usedPoints: used,
@@ -452,7 +455,7 @@ export async function handleV1(request: Request, env: Env, url: URL): Promise<Re
   // 無料枠チェック
   const used = await getUsedPoints(env, auth.keyId)
   if (used + route.weight > MONTHLY_LIMIT_POINTS) {
-    await recordUsage(env, auth.keyId, path, 429, 0, ip)
+    await recordUsage(env, auth.keyId, logPath, 429, 0, ip)
     return json(env, 429, {
       error: '今月の無料枠を超えました。上限の引き上げはお問い合わせください。',
       usedPoints: used,
@@ -462,15 +465,15 @@ export async function handleV1(request: Request, env: Env, url: URL): Promise<Re
 
   let response: Response
   try {
-    response = await route.handler(request, env)
+    response = await route.handler(request, env, authenticated !== undefined)
   } catch (e) {
-    console.error('[v1] handler error:', e)
+    console.error('[v1] handler failed')
     response = json(env, 500, { error: '処理に失敗しました。時間をおいて再度お試しください。' })
   }
 
   // 成功時のみ課金、全リクエストをログ
   const charged = response.status < 400 ? route.weight : 0
-  await recordUsage(env, auth.keyId, path, response.status, charged, ip)
+  await recordUsage(env, auth.keyId, logPath, response.status, charged, ip)
   response.headers.set('X-ConSche-Usage', `${used + charged}/${MONTHLY_LIMIT_POINTS}`)
   return response
 }

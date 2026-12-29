@@ -57,14 +57,14 @@ describe('validateReissueToken', () => {
 
 describe('buildReissueUrl', () => {
   it('ワンタイムページURLに token を載せる', () => {
-    expect(buildReissueUrl('https://con-sche-docs.pages.dev', 'tok123')).toBe(
-      'https://con-sche-docs.pages.dev/reissue-code/?token=tok123'
+    expect(buildReissueUrl('https://con-sche.tatelog.biz/manual', 'tok123')).toBe(
+      'https://con-sche.tatelog.biz/manual/reissue-code/?token=tok123'
     );
   });
 
   it('末尾スラッシュがあっても二重にならない', () => {
-    expect(buildReissueUrl('https://con-sche-docs.pages.dev/', 'tok123')).toBe(
-      'https://con-sche-docs.pages.dev/reissue-code/?token=tok123'
+    expect(buildReissueUrl('https://con-sche.tatelog.biz/manual/', 'tok123')).toBe(
+      'https://con-sche.tatelog.biz/manual/reissue-code/?token=tok123'
     );
   });
 });

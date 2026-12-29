@@ -64,7 +64,8 @@ function topologicalSortNodes(
  */
 export function calculateADMCPM(
   nodes: EventNode[],
-  activities: Activity[]
+  activities: Activity[],
+  diagnostics = true
 ): ADMCPMResult {
   if (nodes.length === 0) {
     return {
@@ -109,9 +110,9 @@ export function calculateADMCPM(
   const topoOrder = topologicalSortNodes(nodeIds, activities)
 
   if (topoOrder.length < nodeIds.length) {
-    console.warn(`[CPM] トポロジカルソート不完全: ${topoOrder.length}/${nodeIds.length}ノード処理。循環の可能性あり`)
+    if (diagnostics) console.warn(`[CPM] トポロジカルソート不完全: ${topoOrder.length}/${nodeIds.length}ノード処理。循環の可能性あり`)
     const missing = nodeIds.filter(id => !topoOrder.includes(id))
-    console.warn('[CPM] 未処理ノード:', missing)
+    if (diagnostics) console.warn('[CPM] 未処理ノード:', missing)
   }
 
   // ======================================
@@ -152,7 +153,7 @@ export function calculateADMCPM(
     if (et === 0) {
       const inc = incoming.get(nodeId) ?? []
       if (inc.length > 0) {
-        console.warn(`[CPM] ノード ${nodeId} はET=0だがincoming ${inc.length}件あり:`, inc.map(a => `${a.name}(${a.id})`))
+        if (diagnostics) console.warn(`[CPM] ノード ${nodeId} はET=0だがincoming ${inc.length}件あり:`, inc.map(a => `${a.name}(${a.id})`))
       }
     }
   }

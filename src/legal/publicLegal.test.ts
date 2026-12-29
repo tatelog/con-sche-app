@@ -17,6 +17,7 @@ describe('public legal HTML', () => {
     const html = renderPrivacyHtml();
     expect(html).toContain(COMPANY_PRIVACY_URL);
     expect(html).toContain('株式会社建ログ');
+    expect(html).toContain('名刺画像は工事公告ライブラリだけで扱います');
     expect(html).not.toContain('<script');
   });
 });

@@ -33,6 +33,9 @@
 
 import { localBlock, rejection, reviewRecord, type BlockedReview, type ContactReviewService } from './contactReview';
 import { handleV1 } from './v1';
+import { deliverKouji, enterFree, verifiedSession, memberPass } from './sharedMembers';
+import { mcpEnv, oauthRoute } from './mcpOAuth';
+import { handleRemoteMcp } from './remoteMcp';
 import { handleWebmcpEvent } from './webmcpEvent';
 import { handleClientError, handleAdminErrors } from './clientError';
 import { handleLookup } from './lookup';
@@ -51,6 +54,12 @@ import {
 export interface Env {
   DB: D1Database;
   ALLOWED_ORIGIN: string;
+  SHARED_MEMBERS?: string;
+  MEMBER_SEARCH?: {fetch(input:Request):Promise<Response>};
+  REMOTE_MCP_ENABLED?: string;
+  OPENAI_APPS_CHALLENGE?: string;
+  MCP_OAUTH_ORIGIN?: string;
+  REISSUE_MANUAL_READY?: string;
   /** 任意: 登録・拒否イベントを通知する Slack Incoming Webhook（wrangler secret put SLACK_WEBHOOK_URL）。未設定なら通知しない */
   SLACK_WEBHOOK_URL?: string;
   /** 任意: 確認メール送信用の Resend APIキー（wrangler secret put RESEND_API_KEY）。
@@ -204,6 +213,10 @@ async function issueCustomerKey(
       env.DB.prepare(
         "INSERT INTO api_keys (id, customer_id, key_hash, plan, status, created_at) VALUES (?1, ?2, ?3, 'free', 'active', ?4)"
       ).bind(keyId, customerId, keyHash, now),
+      ...(env.SHARED_MEMBERS==='true' && env.RESEND_API_KEY ? [
+        env.DB.prepare("UPDATE member_profile SET verified_at=? WHERE customer_id=?").bind(Date.now(),customerId),
+        env.DB.prepare("INSERT INTO member_services(customer_id,service,subject,first_used_at,accepted_at) VALUES(?1,'consche',?1,?2,?2)").bind(customerId,Date.now()),
+      ]:[]),
     ]);
   } catch (e) {
     // UNIQUE制約競合（同時登録）は登録済み扱い
@@ -324,7 +337,11 @@ async function handleVerify(request: Request, env: Env, ctx: ExecutionContext): 
     `:tada: *新規登録（メール確認済み）*\n会社: ${pending.company}\n氏名: ${pending.name}\nメール: ${pending.email}`
   ));
 
-  return json(env, 201, { apiKey: issued.apiKey, customerId: issued.customerId });
+  const memberSession=env.SHARED_MEMBERS==='true'&&env.RESEND_API_KEY
+    ? await verifiedSession(env,issued.customerId).catch(()=>undefined) : undefined;
+  const response=json(env, 201, { apiKey: issued.apiKey, customerId: issued.customerId,memberSession });
+  response.headers.set('Cache-Control','no-store');
+  return response;
 }
 
 /** お問い合わせ受信を運営宛にメール通知する（失敗しても問い合わせ保存自体は成功扱い） */
@@ -476,7 +493,9 @@ async function handleAdminBroadcast(request: Request, env: Env, url: URL): Promi
   return json(env, errors.length ? 502 : 200, { sent, total: emails.length, errors });
 }
 
-const REISSUE_DOCS_BASE = 'https://con-sche-docs.pages.dev';
+// メールの再発行先は、自社の公開済みページだけに限定する。
+const reissueDocsBase = (env:Env) => env.REISSUE_MANUAL_READY==='true'
+  ? 'https://con-sche.tatelog.biz/manual' : 'https://con-sche-docs.pages.dev';
 
 /**
  * 管理者用: 接続コード再発行のワンタイムリンクを発行する
@@ -511,7 +530,7 @@ async function handleAdminReissue(request: Request, env: Env, url: URL): Promise
   ).bind(token, customer.id, now.toISOString(), expiresAt.toISOString()).run();
 
   return json(env, 200, {
-    url: buildReissueUrl(REISSUE_DOCS_BASE, token),
+    url: buildReissueUrl(reissueDocsBase(env), token),
     email,
     name: customer.name,
     company: customer.company,
@@ -545,7 +564,9 @@ async function handleReissueRequest(request: Request, env: Env, ctx: ExecutionCo
   const genericOk = () => json(env, 200, { ok: true });
 
   const customer = await env.DB.prepare(
-    'SELECT id, name FROM customers WHERE email = ?1 AND deleted_at IS NULL'
+    env.SHARED_MEMBERS==='true'
+      ? "SELECT id,name FROM free_members WHERE email=?1 AND active=1"
+      : 'SELECT id, name FROM customers WHERE email = ?1 AND deleted_at IS NULL'
   ).bind(email).first<{ id: string; name: string }>();
   if (!customer) return genericOk();
 
@@ -569,7 +590,7 @@ async function handleReissueRequest(request: Request, env: Env, ctx: ExecutionCo
       to: [email],
       reply_to: env.CONTACT_NOTIFY_TO,
       subject: '【Con-Sche】接続コードの再発行リンク',
-      text: buildReissueEmailText(customer.name, buildReissueUrl(REISSUE_DOCS_BASE, token)),
+      text: buildReissueEmailText(customer.name, buildReissueUrl(reissueDocsBase(env), token)),
     }),
   });
   if (!res.ok) {
@@ -584,7 +605,7 @@ async function handleReissueRequest(request: Request, env: Env, ctx: ExecutionCo
  * 公開: ワンタイムトークンを引き換えて新しい接続コードを1回だけ返す
  * POST /api/reissue/redeem { token }
  * → 200 { apiKey } / 404 不明トークン / 410 使用済み・期限切れ
- * 成功時は同一顧客の既存キーをすべて suspended にする（紛失キーの悪用防止）。
+ * 共通会員では契約と使用量を維持して接続コードを更新する。
  */
 async function handleReissueRedeem(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   let body: { token?: string };
@@ -611,6 +632,10 @@ async function handleReissueRedeem(request: Request, env: Env, ctx: ExecutionCon
   }
 
   // used_at を条件付きUPDATEで立てる（同時アクセスでも1回しか成功しない）
+  if (env.SHARED_MEMBERS==='true') {
+    const account=await env.DB.prepare("SELECT id FROM free_members WHERE id=? AND active=1").bind(row!.customer_id).first();
+    if (!account) return json(env,410,{error:'このリンクはご利用いただけません。'});
+  }
   const marked = await env.DB.prepare(
     'UPDATE reissue_tokens SET used_at = ?1 WHERE token = ?2 AND used_at IS NULL'
   ).bind(nowIso, token).run();
@@ -620,12 +645,28 @@ async function handleReissueRedeem(request: Request, env: Env, ctx: ExecutionCon
 
   const apiKey = generateApiKey();
   const keyHash = await sha256Hex(apiKey);
-  await env.DB.batch([
-    env.DB.prepare("UPDATE api_keys SET status = 'suspended' WHERE customer_id = ?1").bind(row!.customer_id),
-    env.DB.prepare(
-      "INSERT INTO api_keys (id, customer_id, key_hash, plan, status, created_at) VALUES (?1, ?2, ?3, 'free', 'active', ?4)"
-    ).bind(crypto.randomUUID(), row!.customer_id, keyHash, nowIso),
-  ]);
+  if (env.SHARED_MEMBERS==='true') {
+    const customerId=row!.customer_id;
+    const active=await env.DB.prepare("SELECT id FROM api_keys WHERE customer_id=? AND status='active' LIMIT 2")
+      .bind(customerId).all<{id:string}>();
+    if(active.results.length>1)return json(env,409,{error:'有効な契約が複数あるため、建ログまでお問い合わせください。'});
+    const current=active.results[0];
+    const statement=current
+      ? env.DB.prepare("UPDATE api_keys SET key_hash=? WHERE id=? AND status='active' AND customer_id IN "+
+        "(SELECT id FROM free_members WHERE active=1 AND id=?)").bind(keyHash,current.id,customerId)
+      : env.DB.prepare("INSERT INTO api_keys(id,customer_id,key_hash,plan,status,created_at) "+
+        "SELECT ?,id,?,'free','active',? FROM free_members WHERE id=? AND active=1 "+
+        "AND NOT EXISTS(SELECT 1 FROM api_keys WHERE customer_id=free_members.id)")
+        .bind(crypto.randomUUID(),keyHash,nowIso,customerId);
+    if(!(await statement.run()).meta.changes)return json(env,409,{error:'登録状況が変わりました。もう一度お試しください。'});
+  } else {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE api_keys SET status = 'suspended' WHERE customer_id = ?1").bind(row!.customer_id),
+      env.DB.prepare(
+        "INSERT INTO api_keys (id, customer_id, key_hash, plan, status, created_at) VALUES (?1, ?2, ?3, 'free', 'active', ?4)"
+      ).bind(crypto.randomUUID(), row!.customer_id, keyHash, nowIso),
+    ]);
+  }
 
   const who = await env.DB.prepare(
     'SELECT name, company, email FROM customers WHERE id = ?1'
@@ -784,6 +825,30 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
+    if (env.SHARED_MEMBERS === 'true') {
+      if (url.origin==='https://member-mail.internal' && url.pathname==='/kouji') return deliverKouji(request,env);
+      if (url.pathname==='/api/member/pass' && request.method!=='OPTIONS') return memberPass(request,env);
+      if (url.pathname==='/api/member/enter' && request.method!=='OPTIONS') return enterFree(request,env);
+    }
+    if (url.pathname === '/.well-known/openai-apps-challenge' && url.origin === env.MCP_OAUTH_ORIGIN &&
+        (request.method === 'GET' || request.method === 'HEAD') && env.OPENAI_APPS_CHALLENGE) {
+      return new Response(request.method === 'GET' ? env.OPENAI_APPS_CHALLENGE : null, {
+        headers: {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'},
+      });
+    }
+
+    if (env.REMOTE_MCP_ENABLED === 'true' && env.MCP_OAUTH_ORIGIN) {
+      const response = await oauthRoute(request, mcpEnv(url,env), url);
+      if (response) return response;
+    }
+    if (url.pathname === '/v2/mcp' && env.REMOTE_MCP_ENABLED === 'true' &&
+        url.origin === env.MCP_OAUTH_ORIGIN && env.MEMBER_SEARCH) {
+      return handleRemoteMcp(request, env);
+    }
+    if (url.pathname === '/mcp' && env.REMOTE_MCP_ENABLED === 'true') {
+      return handleRemoteMcp(request, mcpEnv(url,env));
+    }
+
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(env) });
     }
@@ -940,6 +1005,10 @@ export default {
       'SELECT id FROM customers WHERE email = ?1'
     ).bind(email).first<{ id: string }>();
     if (existing) {
+      if (env.SHARED_MEMBERS==='true') {
+        const allowed=await env.DB.prepare("SELECT id FROM free_members WHERE id=? AND active=1 AND origin='consche'").bind(existing.id).first();
+        if(!allowed)return json(env,403,{error:'登録元のログイン画面からお進みください。ライブラリから登録した場合は、ログイン後に「Con-Sche」を選んでください。'});
+      }
       return json(env, 409, { alreadyRegistered: true });
     }
 
