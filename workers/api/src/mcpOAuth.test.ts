@@ -191,6 +191,7 @@ it('工程表は従来の接続先で使え、統合版はメタデータも含�
   const {result}=await (await base.rpc(undefined,'tools/list')).json<Rpc>();
   expect(result.tools.map(t=>t.name).sort()).toEqual(['calculate_cpm','convert_schedule','create_schedule_from_activities','get_usage','validate_schedule']);
   expect((await base.send(base.page+'&scope=catalog%3Aread')).status).toBe(400);
+  expect(await (await base.send(base.page)).text()).toContain('https://con-sche.tatelog.biz/terms');
   const auth=await (await base.token(await base.grant())).json<Tokens>();
   expect((await base.rpc(auth.access_token)).status).toBe(200);
   expect((await library.invoke(auth.access_token)).status).toBe(401);
@@ -208,6 +209,9 @@ it.each(['library','kouji'] as const)('接続先 %s の許可、ツール、検�
   expect(page).not.toContain(isAI?'建ログ 公示情報ライブラリ':'建設AIライブラリ');
   expect(page).not.toContain('Con-Sche');
   expect(page).not.toContain('工程表');
+  expect(page).not.toContain('https://con-sche.tatelog.biz/terms');
+  expect(page).toContain('https://tatelog.biz/privacy/');
+  expect(page).toContain('https://tatelog.biz/contact/');
   for (const scope of ['schedule:use','schedule:use catalog:read','catalog:read catalog:read'])
     expect((await mine.consent({scope})).status).toBe(400);
   expect((await mine.consent({resource:other.resource})).status).toBe(400);

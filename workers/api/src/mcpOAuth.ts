@@ -260,5 +260,5 @@ ${retry?'<p class="error" role="alert">接続コードを確認できません�
 ${service?`<p><a href="${site}" target="_blank" rel="noopener noreferrer">${name}にログイン</a>して、<a href="https://con-sche.tatelog.biz/start?connect=chatgpt#from=${service}" target="_blank" rel="noopener noreferrer">接続コードを発行</a>してください。建ログの接続コードをお持ちの方は、そのまま使えます。</p>`:'<p>初めての方は<a href="https://con-sche.tatelog.biz/start" target="_blank" rel="noopener noreferrer">Con-Scheで登録</a>し、メール確認後に表示されるコードをコピーしてください。</p>'}
 <p>紛失した方は<a href="https://con-sche-docs.pages.dev/reissue/" target="_blank" rel="noopener noreferrer">再発行</a>できます。再発行すると、以前のコードとそのコードを使った連携は無効になります。</p></details>
 <button name="decision" value="allow">連携を許可する</button><button name="decision" value="deny" formnovalidate>キャンセル</button></form>
-<small class="legal"><a href="https://con-sche.tatelog.biz/terms" target="_blank" rel="noopener noreferrer">利用規約</a>　<a href="https://tatelog.biz/privacy/" target="_blank" rel="noopener noreferrer">プライバシーポリシー</a></small></main></body></html>`;
+<small class="legal">${service?'<a href="https://tatelog.biz/contact/" target="_blank" rel="noopener noreferrer">お問い合わせ</a>':'<a href="https://con-sche.tatelog.biz/terms" target="_blank" rel="noopener noreferrer">利用規約</a>'}　<a href="https://tatelog.biz/privacy/" target="_blank" rel="noopener noreferrer">プライバシーポリシー</a></small></main></body></html>`;
 }
