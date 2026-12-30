@@ -17,7 +17,9 @@ describe('public legal HTML', () => {
     const html = renderPrivacyHtml();
     expect(html).toContain(COMPANY_PRIVACY_URL);
     expect(html).toContain('株式会社建ログ');
-    expect(html).toContain('名刺画像は工事公告ライブラリだけで扱います');
+    expect(html).toContain('勤務先の確認用に名刺画像を任意で添付できます');
+    expect(html).toContain('ChatGPTからの検索で名刺画像を取得することはできません');
+    expect(html).not.toContain('名刺画像は工事公告ライブラリだけで扱います');
     expect(html).not.toContain('<script');
   });
 });
