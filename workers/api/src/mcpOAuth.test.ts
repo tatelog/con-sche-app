@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import worker, { type Env, sha256Hex } from './index';
+import catalog from './catalogMcp';
 
 type Tokens = {access_token:string;refresh_token:string};
 type Rpc = {result:{
@@ -59,7 +60,7 @@ async function setup() {
     expect(url.searchParams.get('iss')).toBe(origin);
     return {grant_type:'authorization_code',code:url.searchParams.get('code')!,redirect_uri,code_verifier};
   }
-  return {send,page,consent,grant,token,rpc,db};
+  return {send,page,consent,grant,token,rpc,db,env};
 }
 
 it('公開メタデータ、5ツールの権限とポイント消費、未接続時の認可要求',async()=>{
@@ -146,4 +147,110 @@ it('登録済みの個別CIMDは対象省略を許し、他クライアントと
   const refresh={grant_type:'refresh_token',refresh_token:(await ok.json<Tokens>()).refresh_token};
   expect((await token(refresh)).status).toBe(400);
   expect((await exchange(refresh)).status).toBe(200);
+});
+
+async function splitSetup() {
+  const base=await setup();
+  const {db,env}=base;
+  for (const file of ['company-number.sql','shared-members.sql']) db.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+  const calls:{tool:string;access:{library:number;kouji:number}}[]=[];
+  env.SHARED_MEMBERS='true';
+  env.MEMBER_SEARCH={async fetch(request:Request) {
+    calls.push(await request.json());
+    return Response.json({results:[]});
+  }};
+  function service(kind:'library'|'kouji') {
+    const host='https://'+kind+'.example.test';
+    const config={...env,MCP_OAUTH_ORIGIN:host,MCP_SERVICE:kind};
+    const resource=host+'/mcp';
+    const send=(path:string,init?:RequestInit)=>catalog.fetch(new Request(host+path,init),config);
+    const consent=(changes:Record<string,string>={},post=false)=>send(
+      '/oauth/authorize?'+new URLSearchParams({...params,resource,scope:'catalog:read',...changes}),
+      post ? {method:'POST',headers:{Origin:host},body:new URLSearchParams({decision:'allow',api_code:key})} : {});
+    const token=(data:Record<string,string>)=>send('/oauth/token',{method:'POST',body:new URLSearchParams({client_id,resource,...data})});
+    const invoke=(bearer?:string,name?:string,args:unknown={})=>send('/mcp',{method:'POST',
+      headers:{Accept:'application/json, text/event-stream','Content-Type':'application/json',...(bearer?{Authorization:'Bearer '+bearer}:{})},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:name?'tools/call':'tools/list',params:name?{name,arguments:args}:{}})});
+    async function authorize() {
+      const page=await consent({},true);
+      expect(page.status).toBe(303);
+      const location=new URL(page.headers.get('location')!);
+      expect(location.searchParams.get('iss')).toBe(host);
+      return {grant_type:'authorization_code',code:location.searchParams.get('code')!,redirect_uri,code_verifier};
+    }
+    return {host,config,resource,send,consent,token,invoke,authorize};
+  }
+  return {base,calls,library:service('library'),kouji:service('kouji')};
+}
+
+it('工程表は従来の接続先で使え、統合版はメタデータも含めて無効になる',async()=>{
+  const {base,library}=await splitSetup();
+  for(const path of ['/v2/mcp','/v2/oauth/authorize','/v2/oauth/token',
+    '/.well-known/oauth-protected-resource/v2/mcp','/.well-known/oauth-authorization-server/v2'])
+    expect((await base.send(path)).status).toBe(410);
+  const {result}=await (await base.rpc(undefined,'tools/list')).json<Rpc>();
+  expect(result.tools.map(t=>t.name).sort()).toEqual(['calculate_cpm','convert_schedule','create_schedule_from_activities','get_usage','validate_schedule']);
+  expect((await base.send(base.page+'&scope=catalog%3Aread')).status).toBe(400);
+  const auth=await (await base.token(await base.grant())).json<Tokens>();
+  expect((await base.rpc(auth.access_token)).status).toBe(200);
+  expect((await library.invoke(auth.access_token)).status).toBe(401);
+  expect((await catalog.fetch(new Request(library.resource),base.env)).status).toBe(503);
+  expect((await catalog.fetch(new Request(resource),library.config)).status).toBe(404);
+  expect((await library.send('/api/member/enter')).status).toBe(404);
+  base.db.close();
+});
+
+it.each(['library','kouji'] as const)('接続先 %s の許可、ツール、検索範囲を限定する',async(kind)=>{
+  const all=await splitSetup();
+  const mine=all[kind],other=all[kind==='library'?'kouji':'library'],isAI=kind==='library';
+  const page=await (await mine.consent()).text();
+  expect(page).toContain(isAI?'建設AIライブラリ':'建ログ 公示情報ライブラリ');
+  expect(page).not.toContain(isAI?'建ログ 公示情報ライブラリ':'建設AIライブラリ');
+  expect(page).not.toContain('Con-Sche');
+  expect(page).not.toContain('工程表');
+  for (const scope of ['schedule:use','schedule:use catalog:read','catalog:read catalog:read'])
+    expect((await mine.consent({scope})).status).toBe(400);
+  expect((await mine.consent({resource:other.resource})).status).toBe(400);
+  expect((await mine.consent({client_id:'https://chatgpt.com/oauth/2DVwekylO70a/client.json',
+    redirect_uri:'https://chatgpt.com/connector/oauth/2DVwekylO70a'})).status).toBe(400);
+  expect(await (await mine.send('/.well-known/oauth-protected-resource/mcp')).json()).toMatchObject(
+    {resource:mine.resource,authorization_servers:[mine.host],scopes_supported:['catalog:read']});
+  const {result}=await (await mine.invoke()).json<Rpc>();
+  expect(result.tools.map(t=>t.name)).toEqual(isAI?['search','fetch']:['search','fetch','find_bid_candidates']);
+  for(const t of result.tools) {
+    expect(t.securitySchemes).toEqual([{type:'oauth2',scopes:['catalog:read']}]);
+    expect(t._meta.securitySchemes).toEqual(t.securitySchemes);
+    expect(t.annotations).toMatchObject({readOnlyHint:true,destructiveHint:false,openWorldHint:false});
+  }
+  expect((await (await mine.invoke(undefined,'search',{query:'test'})).json<Rpc>()).result._meta['mcp/www_authenticate'][0])
+    .toContain(mine.host+'/.well-known/oauth-protected-resource/mcp');
+  expect((await mine.invoke(key)).status).toBe(401);
+  const code=await mine.authorize();
+  expect((await other.token(code)).status).toBe(400);
+  const {access_token,refresh_token}=await (await mine.token(code)).json<Tokens>();
+  expect((await other.invoke(access_token)).status).toBe(401);
+  expect((await all.base.rpc(access_token)).status).toBe(401);
+  expect((await other.token({grant_type:'refresh_token',refresh_token})).status).toBe(400);
+  expect((await mine.token({grant_type:'refresh_token',refresh_token,scope:'schedule:use'})).status).toBe(400);
+  const call=async(name:string,args={})=>(await mine.invoke(access_token,name,args)).json<Rpc & {error?:unknown}>();
+  for(const name of ['get_usage','create_schedule_from_activities',...(isAI?['find_bid_candidates']:[])]) {
+    const rpc=await call(name,{query:'点群'});
+    expect(Boolean(rpc.error || rpc.result?.isError)).toBe(true);
+  }
+  expect((await call('fetch',{id:(isAI?'notice_':'ai_')+'0'.repeat(32)})).result.isError).toBe(true);
+  expect((await call('search',{query:'test',access:{library:1,kouji:1}})).result.isError).toBe(true);
+  expect(all.calls).toHaveLength(0);
+  await call('search',{query:isAI?'点群':'高専'});
+  await call('fetch',{id:(isAI?'ai_':'notice_')+'0'.repeat(32)});
+  if(!isAI)await call('find_bid_candidates',{query:'電気工事'});
+  expect(all.calls.map(c=>c.tool)).toEqual(result.tools.map(t=>t.name));
+  for(const c of all.calls)expect(c.access).toEqual({library:isAI?1:0,kouji:isAI?0:1});
+  const disabled=(svc:string)=>all.base.db.prepare("INSERT INTO member_services(customer_id,service,subject,first_used_at,suspended_at) VALUES('one',?,'subject',1,1)").run(svc);
+  disabled(other.config.MCP_SERVICE);
+  expect((await mine.invoke(access_token)).status).toBe(200);
+  disabled(kind);
+  expect((await mine.invoke(access_token)).status).toBe(401);
+  expect((await mine.consent({},true)).status).toBe(403);
+  expect((await mine.token({grant_type:'refresh_token',refresh_token})).status).toBe(400);
+  all.base.db.close();
 });

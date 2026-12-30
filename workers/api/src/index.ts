@@ -34,7 +34,7 @@
 import { localBlock, rejection, reviewRecord, type BlockedReview, type ContactReviewService } from './contactReview';
 import { handleV1 } from './v1';
 import { deliverKouji, enterFree, verifiedSession, memberPass } from './sharedMembers';
-import { mcpEnv, oauthRoute } from './mcpOAuth';
+import { oauthRoute, retiredMcpPath } from './mcpOAuth';
 import { handleRemoteMcp } from './remoteMcp';
 import { handleWebmcpEvent } from './webmcpEvent';
 import { handleClientError, handleAdminErrors } from './clientError';
@@ -55,6 +55,7 @@ export interface Env {
   DB: D1Database;
   ALLOWED_ORIGIN: string;
   SHARED_MEMBERS?: string;
+  MCP_SERVICE?: 'library' | 'kouji';
   MEMBER_SEARCH?: {fetch(input:Request):Promise<Response>};
   REMOTE_MCP_ENABLED?: string;
   OPENAI_APPS_CHALLENGE?: string;
@@ -823,6 +824,8 @@ async function handleContact(request: Request, env: Env, ctx: ExecutionContext):
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    // 検索 Worker の設定を誤って渡した場合も、工程表と検索を混在させない。
+    if (env.MCP_SERVICE) return new Response(null,{status:503});
     const url = new URL(request.url);
 
     if (env.SHARED_MEMBERS === 'true') {
@@ -837,16 +840,15 @@ export default {
       });
     }
 
+    if (retiredMcpPath(url.pathname)) {
+      return Response.json({error:'connector_retired'}, {status:410,headers:{'Cache-Control':'no-store'}});
+    }
     if (env.REMOTE_MCP_ENABLED === 'true' && env.MCP_OAUTH_ORIGIN) {
-      const response = await oauthRoute(request, mcpEnv(url,env), url);
+      const response = await oauthRoute(request, env, url);
       if (response) return response;
     }
-    if (url.pathname === '/v2/mcp' && env.REMOTE_MCP_ENABLED === 'true' &&
-        url.origin === env.MCP_OAUTH_ORIGIN && env.MEMBER_SEARCH) {
-      return handleRemoteMcp(request, env);
-    }
     if (url.pathname === '/mcp' && env.REMOTE_MCP_ENABLED === 'true') {
-      return handleRemoteMcp(request, mcpEnv(url,env));
+      return handleRemoteMcp(request, env);
     }
 
     if (request.method === 'OPTIONS') {

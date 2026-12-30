@@ -1,6 +1,6 @@
 # ChatGPT からのリモート MCP 接続
 
-工程表の接続先は /mcp、会員向けの検索を含む接続先は /v2/mcp。既存の API コードによる Bearer 接続も引き続き利用できる。
+Con-Sche は工程表専用。建設AIライブラリと建ログ 公示情報ライブラリは、それぞれ別のオリジンで提供する。既存の API コードによる直接接続は工程表でのみ利用できる。
 
 ## 有効化の前提
 
@@ -21,9 +21,16 @@
 mcpOAuth.test.ts は Node.js 24 の SQLite と模擬クライアント情報を使用する。remoteMcp.test.ts は既存の API コード接続を扱う。本番では OPENAI_APPS_CHALLENGE を設定し、管理画面でドメイン認証、OAuth接続、ツール検出まで確認した。
 
 
-## 共通会員と検索
+## 共通会員と接続先の分離
 
-- 既存の会員DBに shared-members.sql を適用し、移行担当者が登録元ごとの会員IDと利用停止状態を照合する。会員DBを増やさない。SHARED_MEMBERS を true にし、外部から直接接続できない検索用 Worker を MEMBER_SEARCH で参照する。
-- /mcp は工程表と利用枠の確認に限定する。/v2/mcp では事例と公告の検索、出典の取得、工事の候補の絞り込みも提供する。検索の権限は catalog:read で、ポイントは消費しない。旧版の認可は引き継がない。
-- /v2/mcp のリソース情報は /.well-known/oauth-protected-resource/v2/mcp にある。発行元は公開オリジンに /v2 を付けたURL。認可サーバーの情報は /.well-known/oauth-authorization-server/v2 で取得できる。認可には /v2/oauth/authorize、トークンの交換には /v2/oauth/token を使う。
-- 工程表と検索の両方を利用する場合は schedule:use と catalog:read を指定する。検索だけを許可した利用者には工程表の操作を許可しない。
+| ChatGPTの接続名 | Worker | 権限 | 提供する機能 |
+| --- | --- | --- | --- |
+| Con-Sche | con-sche-api | schedule:use | 工程表の作成、検証、計算、変換、利用量の確認 |
+| 建設AIライブラリ | construction-ai-library-mcp | catalog:read | 事例と論文の search、fetch |
+| 建ログ 公示情報ライブラリ | kouji-library-mcp | catalog:read | 工事公告の search、fetch、find_bid_candidates |
+
+各サービスの接続先は専用オリジンの `/mcp`。認可コード・アクセストークン・更新トークンは発行元と許可したサービスの組み合わせで照合する。検索用の接続では工程表用のクライアントIDを許可しない。旧統合版の `/v2/mcp` と関連する認可経路は廃止した。旧URLを転送したり、旧版の許可を引き継いだりしない。
+
+既存の会員DBに shared-members.sql が適用されていることを確認する。会員DBは作成しない。検索Workerはサービスごとに別の公開オリジンを設定し、既存の非公開の検索サービスを MEMBER_SEARCH で参照する。検索対象はサーバー設定と会員の利用権で絞り込み、リクエストからは受け取らない。工程表側は検索サービスに接続しない。
+
+検索Workerのビルドには `node scripts/build-catalog.mjs <library|kouji> <workers.devのサブドメイン> <既存の会員DBのID> <出力先>` を使う。出力はサービス別のディレクトリに保存される。公開前に接続先・認可元・DBの一致を確認する。審査用の検証値やクライアントを別サービスから流用しない。ChatGPTの個人用リンクは一般向けのサイトに掲載しない。
