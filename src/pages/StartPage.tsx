@@ -1,6 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { RegistrationGate } from '@/components/RegistrationGate';
 import { ChatGptConnection, connectionSource } from '@/components/ChatGptConnection';
+
+function watchConnectionSource(update: () => void) {
+  window.addEventListener('hashchange', update);
+  return () => window.removeEventListener('hashchange', update);
+}
 
 function RegisteredStart() {
   useEffect(() => {
@@ -11,7 +16,12 @@ function RegisteredStart() {
 
 /** 登録が終わるまでアプリ本体をマウントしない開始ページ。 */
 export default function StartPage() {
-  const source=connectionSource(window.location);
-  if(source)return <ChatGptConnection source={source} />;
+  const source = useSyncExternalStore(
+    watchConnectionSource,
+    () => connectionSource(window.location),
+    () => null,
+  );
+  // サービスを切り替えたら、表示中のコードと発行処理の状態を引き継がない。
+  if (source) return <ChatGptConnection key={source} source={source} />;
   return <RegistrationGate><RegisteredStart /></RegistrationGate>;
 }
