@@ -1,6 +1,6 @@
 # ChatGPT からのリモート MCP 接続
 
-Con-Sche は工程表専用。建設AIライブラリと建ログ 公示情報ライブラリは、それぞれ別のオリジンで提供する。既存の API コードによる直接接続は工程表でのみ利用できる。
+Con-Sche は工程表専用。建設AIライブラリと建ログ 工事公告ライブラリは、それぞれ別のオリジンで提供する。既存の API コードによる直接接続は工程表でのみ利用できる。
 
 ## 有効化の前提
 
@@ -27,7 +27,7 @@ mcpOAuth.test.ts は Node.js 24 の SQLite と模擬クライアント情報を�
 | --- | --- | --- | --- |
 | Con-Sche | con-sche-api | schedule:use | 工程表の作成、検証、計算、変換、利用量の確認 |
 | 建設AIライブラリ | construction-ai-library-mcp | catalog:read | 事例と論文の search、fetch |
-| 建ログ 公示情報ライブラリ | kouji-library-mcp | catalog:read | 工事公告の search、fetch、find_bid_candidates |
+| 建ログ 工事公告ライブラリ | kouji-library-mcp | catalog:read | 工事公告の search、fetch、find_bid_candidates |
 
 各サービスの接続先は専用オリジンの `/mcp`。認可コード・アクセストークン・更新トークンは発行元と許可したサービスの組み合わせで照合する。検索用の接続では工程表用のクライアントIDを許可しない。旧統合版の `/v2/mcp` と関連する認可経路は廃止した。旧URLを転送したり、旧版の許可を引き継いだりしない。
 
