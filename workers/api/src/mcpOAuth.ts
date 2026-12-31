@@ -212,7 +212,7 @@ export async function oauthRoute(req:Request,env:Env,url:URL) {
 }
 
 function consentPage(nonce:string,service:Env['MCP_SERVICE'],retry:boolean) {
-  const name=service==='library'?'建設AIライブラリ':service==='kouji'?'建ログ 公示情報ライブラリ':'Con-Sche';
+  const name=service==='library'?'建設AIライブラリ':service==='kouji'?'建ログ 工事公告ライブラリ':'Con-Sche';
   const site=service==='library'?'https://library.tatelog.biz/':'https://kouji.tatelog.biz/';
   const color=service==='library'?'#0c6660':'#10354a';
   const mark=service==='library'

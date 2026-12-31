@@ -205,8 +205,8 @@ it.each(['library','kouji'] as const)('接続先 %s の許可、ツール、検�
   const all=await splitSetup();
   const mine=all[kind],other=all[kind==='library'?'kouji':'library'],isAI=kind==='library';
   const page=await (await mine.consent()).text();
-  expect(page).toContain(isAI?'建設AIライブラリ':'建ログ 公示情報ライブラリ');
-  expect(page).not.toContain(isAI?'建ログ 公示情報ライブラリ':'建設AIライブラリ');
+  expect(page).toContain(isAI?'建設AIライブラリ':'建ログ 工事公告ライブラリ');
+  expect(page).not.toContain(isAI?'建ログ 工事公告ライブラリ':'建設AIライブラリ');
   expect(page).not.toContain('Con-Sche');
   expect(page).not.toContain('工程表');
   expect(page).not.toContain('https://con-sche.tatelog.biz/terms');

@@ -5,7 +5,7 @@ import { REGISTRATION_STORAGE_KEY } from './RegistrationGate';
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 const sources = {
   library: { origin: 'https://library.tatelog.biz', name: '建設AIライブラリ' },
-  kouji: { origin: 'https://kouji.tatelog.biz', name: '建ログ 公示情報ライブラリ' },
+  kouji: { origin: 'https://kouji.tatelog.biz', name: '建ログ 工事公告ライブラリ' },
 } as const;
 
 type Source = keyof typeof sources;

@@ -21,7 +21,7 @@ describe('ChatGPT 連携の初回コード', () => {
     expect(connectionSource(new URL('https://con-sche.tatelog.biz/start?connect=chatgpt#from='+source))).toBe(source);
     const html=renderToStaticMarkup(<ChatGptConnection source={source}/>);
     expect(html).toContain('ChatGPT接続コードの初回発行');
-    expect(html).toContain(source==='library'?'建設AIライブラリ':'建ログ 公示情報ライブラリ');
+    expect(html).toContain(source==='library'?'建設AIライブラリ':'建ログ 工事公告ライブラリ');
     expect(html).toContain('建ログ共通の接続コード');
     expect(html).not.toContain('Con-Sche');
     expect(send).not.toHaveBeenCalled();
